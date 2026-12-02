@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:;">
+<title>ویجت دسکتاپ</title>
+<link rel="stylesheet" href="./widget.css">
+</head>
+<body>
+<main class="w" id="w">
+ <div class="vx-in" aria-hidden="true"><b class="vx-bloom"></b></div>
+ <div class="wall-host" id="wallHost" aria-hidden="true">
+  <div class="wall-blur" id="wallBlur"></div>
+ </div>
+ <div class="scene"><div class="tint" id="tint"></div><div id="fx"></div><div class="flash" id="fl"></div></div>
+ <div class="azl" id="azl"></div>
+ <button class="gear-btn" id="gearBtn" title="تنظیمات پیشرفته" aria-label="تنظیمات">
+  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 01-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 01-4 0v-.2a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 01-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 010-4h.2a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 012.8-2.8l.1.1a1.7 1.7 0 001.8.3h.1a1.7 1.7 0 001-1.5V3a2 2 0 014 0v.2a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 012.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v.1a1.7 1.7 0 001.5 1H21a2 2 0 010 4h-.2a1.7 1.7 0 00-1.5 1z"/></svg>
+ </button>
+ <div class="in" id="sectionsRoot">
+  <!-- Section: header -->
+  <section class="w-sec" data-sec="header" id="sec-header">
+   <button class="hd" id="b1" aria-expanded="false" aria-controls="p1">
+    <div class="hd-top"><div class="date n" id="dt"></div><svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="sub n"><span id="gd"></span><span id="wk"></span></div>
+   </button>
+   <div class="p" id="p1"><div><div class="cal">
+    <div class="ch">
+     <div class="ch-nav">
+      <button type="button" class="cal-btn" id="calPrev" title="ماه قبل" aria-label="ماه قبل">›</button>
+      <span class="n" id="cm"></span>
+      <button type="button" class="cal-btn" id="calNext" title="ماه بعد" aria-label="ماه بعد">‹</button>
+     </div>
+     <small id="cg"></small>
+    </div>
+    <div class="cal-missing" id="calMissing"></div>
+    <div class="g n" id="g"></div>
+    <p class="next n" id="nextRow">تعطیلی بعدی: <strong id="nht" class="hol-next-title"></strong> <span id="nh" class="hol-next-rem"></span></p>
+    <div class="g-events n" id="gevents"></div>
+   </div></div></div>
+  </section>
+
+  <!-- Section: weather -->
+  <section class="w-sec" data-sec="weather" id="sec-weather">
+   <button class="wx" id="b2" aria-expanded="false" aria-controls="p2">
+    <div class="row">
+     <div class="temp tile n" id="tp"></div>
+     <div class="cond" id="condBox">
+      <div><b id="cn"></b><span id="rg" class="n"></span></div>
+     </div>
+     <div class="aqi-inline n" id="aqiWrap" title="شاخص کیفیت هوا (AQI)">
+      <span id="aq1"></span>
+      <span class="aqi-bar"><u id="aq2"></u></span>
+     </div>
+     <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+    </div>
+   </button>
+   <div class="p" id="p2"><div>
+    <div class="hours n" id="hours"></div>
+    <div class="days n" id="days"></div>
+    <div class="det n" id="det"></div>
+   </div></div>
+  </section>
+
+  <!-- Section: azan -->
+  <section class="w-sec" data-sec="azan" id="sec-azan">
+   <div class="az-bar n" id="azBar">
+    <div class="az" id="az"><span class="ai" id="ai"></span><div><b id="az1"></b><small id="az2"></small></div></div>
+    <span class="az-clock" id="azt"></span>
+   </div>
+  </section>
+
+  <!-- Section: todos -->
+  <section class="w-sec" data-sec="todos" id="sec-todos">
+   <div class="todo-head n"><span>کارها</span><span id="todoCount"></span></div>
+   <div class="todo-list n" id="todoList"></div>
+  </section>
+
+  <!-- Section: gmail -->
+  <section class="w-sec" data-sec="gmail" id="sec-gmail">
+   <div class="g-mail n" id="gmailBar">
+    <span id="gmailText"></span>
+    <span id="gmailSub" class="gmail-sub"></span>
+   </div>
+  </section>
+ </div>
+</main>
+<div class="vx-halo" aria-hidden="true"></div>
+<div class="vx-fly" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<script src="./logic.js"></script>
+<script src="./appearance.js"></script>
+<script src="./liquid-glass.js"></script>
+<script src="./renderer.js"></script>
+</body>
+</html>

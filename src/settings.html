@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:;">
+<title>تنظیمات ویجت</title>
+<link rel="stylesheet" href="./settings.css">
+</head>
+<body>
+<div class="shell">
+ <div class="topbar">
+  <div class="brand"><span class="brand-dot"></span><h1>تنظیمات ویجت دسکتاپ</h1></div>
+  <button class="close" id="closeBtn" title="بستن">×</button>
+ </div>
+
+ <div class="body">
+  <nav class="nav" id="nav">
+   <button class="active" data-tab="glass">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 3v18M3 9h18"/></svg>
+    <span>شیشه و فونت</span>
+   </button>
+   <button data-tab="layout">
+    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="11" height="10" rx="2"/><rect x="16" y="10" width="5" height="10" rx="2"/></svg>
+    <span>چیدمان و افکت</span>
+   </button>
+   <button data-tab="time">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+    <span>شهر، زمان و اذان</span>
+   </button>
+   <button data-tab="sync">
+    <svg viewBox="0 0 24 24"><path d="M12 3v3m0 12v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M3 12h3m12 0h3"/><circle cx="12" cy="12" r="4"/></svg>
+    <span>اتصال‌ها و سیستم</span>
+   </button>
+   <button data-tab="dev">
+    <svg viewBox="0 0 24 24"><path d="M8 6l-4 6 4 6M16 6l4 6-4 6M13 4l-2 16"/></svg>
+    <span>حالت توسعه‌دهنده</span>
+   </button>
+  </nav>
+
+  <div class="content">
+   <!-- TAB 1: GLASS, TONE & FONT -->
+   <section class="tab active" id="tab-glass">
+    <div class="sec">
+     <div class="sec-title">شیشه و رنگ پس‌زمینه</div>
+     <div class="row">
+      <div class="lbl">افکت پس‌زمینه<small>فعال‌سازی حالت مات یا شیشه مایع (Liquid Glass) روی پس‌زمینه</small></div>
+      <label class="switch" title="افکت پس‌زمینه"><input type="checkbox" id="glassBlur"><span class="slider"></span></label>
+     </div>
+     <div class="row" id="rowEffectType">
+      <div class="lbl">نوع افکت<small>فقط یکی از دو حالت مات یا شیشه‌ای فعال می‌شود</small></div>
+      <div class="seg" data-seg="glassBackdropMode">
+       <button data-val="matte">مات</button>
+       <button data-val="liquid">شیشه‌ای</button>
+      </div>
+     </div>
+     <div class="row" id="rowBlurStrength">
+      <div class="lbl">میزان مات‌شدن<small>از ۳٪ (بسیار ملایم) تا ۱۰۰٪ (مات کامل)</small></div>
+      <div class="range-ctrl"><span class="badge-val" id="glassBlurStrengthVal"></span><input type="range" id="glassBlurStrength" min="3" max="100"></div>
+     </div>
+     <div class="row" id="rowLiquidStrength">
+      <div class="lbl">میزان شیشه‌ای شدن<small>از ۳٪ (ظریف) تا ۱۰۰٪ (انکسار و درخشش Liquid Glass)</small></div>
+      <div class="range-ctrl"><span class="badge-val" id="glassLiquidStrengthVal"></span><input type="range" id="glassLiquidStrength" min="3" max="100"></div>
+     </div>
+     <div class="row" id="rowGlassOpacity">
+      <div class="lbl">میزان شفافیت<small>از ۰٪ (کاملاً شفاف) تا ۸۸٪ (تیره‌تر)</small></div>
+      <div class="range-ctrl"><span class="badge-val" id="glassOpacityVal"></span><input type="range" id="glassOpacity" min="0" max="88"></div>
+     </div>
+     <div class="row">
+      <div class="lbl">کنترل خودکار کنتراست<small>فقط روی والپیپر روشن با شفافیت کم؛ پرده اعمال‌شده: <span id="contrastApplied" class="badge-val">—</span></small></div>
+      <label class="switch" title="کنترل خودکار کنتراست"><input type="checkbox" id="adaptiveContrast"><span class="slider"></span></label>
+     </div>
+     <div class="row">
+      <div class="lbl">نور حاشیه و درخشش مورب</div>
+      <div class="fx-flex">
+       <div class="range-ctrl"><span class="badge-val" id="glassBorderAlphaVal"></span><input type="range" id="glassBorderAlpha" min="0" max="60"></div>
+       <label class="switch" title="درخشش شیشه‌ای مورب"><input type="checkbox" id="glassSheen"><span class="slider"></span></label>
+      </div>
+     </div>
+     <div class="row">
+      <div class="lbl">قاب اطراف عدد دما</div>
+      <div class="seg" data-seg="tempBoxStyle">
+       <button data-val="glass">شیشه‌ای</button>
+       <button data-val="subtle">مینیمال</button>
+       <button data-val="none">بدون کادر</button>
+      </div>
+     </div>
+    </div>
+
+    <div class="sec">
+     <div class="sec-title">فونت و خوانایی متن</div>
+     <div class="row">
+      <div class="lbl">منبع فونت</div>
+      <div class="seg" data-seg="fontMode">
+       <button data-val="vazirmatn">وزیرمتن</button>
+       <button data-val="system">ویندوز ۱۱</button>
+       <button data-val="custom">فونت‌های سیستم</button>
+      </div>
+     </div>
+     <div class="row" id="rowCustomFont">
+      <div class="lbl">انتخاب فونت نصب‌شده ویندوز</div>
+      <select id="customFontName" class="w-220"></select>
+     </div>
+     <div class="row">
+      <div class="lbl">مقیاس اندازه متن</div>
+      <div class="range-ctrl"><span class="badge-val" id="fontScaleVal"></span><input type="range" id="fontScale" min="85" max="115"></div>
+     </div>
+    </div>
+   </section>
+
+   <!-- TAB 2: PRESETS, DIMENSIONS & EFFECTS -->
+   <section class="tab" id="tab-layout">
+    <div class="sec">
+     <div class="sec-title">قالب، ابعاد و فاصله</div>
+     <div class="preset-grid" id="presetGrid">
+      <button class="preset-card" data-preset="compact">
+       <div class="preset-shape"><span class="ps-compact"></span></div>
+       <b>ستونی جمع‌وجور</b>
+       <small>باریک و کوتاه</small>
+      </button>
+      <button class="preset-card" data-preset="standard">
+       <div class="preset-shape"><span class="ps-standard"></span></div>
+       <b>کلاسیک متعادل</b>
+       <small>چیدمان اصلی</small>
+      </button>
+      <button class="preset-card" data-preset="wide">
+       <div class="preset-shape"><span class="ps-wide"></span><span class="ps-wide"></span></div>
+       <b>مستطیل افقی</b>
+       <small>عریض دو‌ستونه</small>
+      </button>
+      <button class="preset-card" data-preset="strip">
+       <div class="preset-shape"><span class="ps-strip"></span></div>
+       <b>نوار مینیمال</b>
+       <small>تک‌ردیفه سبک</small>
+      </button>
+     </div>
+     <div class="row">
+      <div class="lbl">عرض ویجت</div>
+      <div class="range-ctrl"><span class="badge-val" id="widgetWidthVal"></span><input type="range" id="widgetWidth" min="220" max="460"></div>
+     </div>
+     <div class="row">
+      <div class="lbl">تراکم و فاصله داخلی</div>
+      <div class="range-ctrl"><span class="badge-val" id="paddingPxVal"></span><input type="range" id="paddingPx" min="8" max="24"></div>
+     </div>
+     <div class="row" id="rowCssCorners">
+      <div class="lbl">گردی گوشه‌ها</div>
+      <div class="range-ctrl"><span class="badge-val" id="cornerRadiusVal"></span><input type="range" id="cornerRadius" min="10" max="28"></div>
+     </div>
+     <div class="row" id="rowShadowMode">
+      <div class="lbl">سایه اطراف کارت</div>
+      <div class="seg" data-seg="shadowMode">
+       <button data-val="soft">ملایم</button>
+       <button data-val="strong">قوی</button>
+       <button data-val="none">خاموش</button>
+      </div>
+     </div>
+     <div class="row">
+      <div class="lbl">انیمیشن و تم جوی<small>باران، برگ، ابر و تغییر رنگ ساعتی</small></div>
+      <div class="seg" data-seg="fxMode">
+       <button data-val="full">کامل</button>
+       <button data-val="subtle">ملایم</button>
+       <button data-val="tint">فقط رنگ</button>
+       <button data-val="off">خاموش</button>
+      </div>
+     </div>
+    </div>
+
+    <div class="sec">
+     <div class="sec-title">ترتیب بخش‌ها و نمایش جزئیات</div>
+     <div id="sectionOrderList" class="col-gap5"></div>
+     <div class="toggle-grid">
+      <label class="toggle-cell"><span>شاخص هوا (AQI)</span><span class="switch"><input type="checkbox" id="showAqi"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>تاریخ میلادی</span><span class="switch"><input type="checkbox" id="showGregorianDate"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>پیش‌بینی ساعتی</span><span class="switch"><input type="checkbox" id="showHourlyForecast"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>پیش‌بینی روزانه</span><span class="switch"><input type="checkbox" id="showDailyForecast"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>ساعت اذان</span><span class="switch"><input type="checkbox" id="showAzanClock"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>خطوط جداکننده</span><span class="switch"><input type="checkbox" id="showDividers"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>چرخ‌دنده هاور</span><span class="switch"><input type="checkbox" id="showGearIcon"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>شمارنده پایان کار</span><span class="switch"><input type="checkbox" id="showWorkCounter"><span class="slider"></span></span></label>
+     </div>
+    </div>
+   </section>
+
+   <!-- TAB 3: LOCATION, WORK & AZAN -->
+   <section class="tab" id="tab-time">
+    <div class="sec">
+     <div class="sec-title">موقعیت جغرافیایی و هوا <span class="pill-status ok" id="curCityLabel">تهران</span></div>
+     <div class="fx-gap6">
+      <select id="presetCitySelect" class="w-128"></select>
+      <input type="text" id="cityQuery" placeholder="جستجوی شهر دیگر...">
+      <button class="btn" id="citySearchBtn">جستجو</button>
+      <button class="btn" id="cityIpBtn" title="تشخیص خودکار بر اساس IP">خودکار</button>
+     </div>
+     <div class="search-pop" id="citySearchResults"></div>
+     <div class="row">
+      <div class="lbl">واحد دما و بازه بروزرسانی</div>
+      <div class="fx-flex">
+       <div class="seg" data-seg="tempUnit"><button data-val="C">°C</button><button data-val="F">°F</button></div>
+       <button class="btn" id="refreshWeatherBtn">بروزرسانی الان</button>
+       <select id="refreshMinutes">
+        <option value="1">هر ۱ دقیقه (نزدیک به لحظه‌ای)</option>
+        <option value="2">هر ۲ دقیقه</option>
+        <option value="5">هر ۵ دقیقه</option>
+        <option value="10">هر ۱۰ دقیقه</option><option value="15">هر ۱۵ دقیقه</option>
+        <option value="30">هر ۳۰ دقیقه</option><option value="60">هر ۶۰ دقیقه</option>
+       </select>
+      </div>
+     </div>
+    </div>
+    <div class="hint-faint">دادهٔ هوا از Open-Meteo می‌آید و این سرویس webhook ندارد؛ کمترین بازهٔ ممکن ۱ دقیقه است (خودِ منبع هم حدوداً هر ۱۵ دقیقه به‌روز می‌شود) و با برگشتن از خواب یا اتصال مجدد شبکه هم فوراً تازه می‌شود.</div>
+
+    <div class="sec">
+     <div class="sec-title">اوقات شرعی و هشدارها</div>
+     <div class="row">
+      <div class="lbl">روش محاسبه اوقات شرعی</div>
+      <select id="azanMethod">
+       <option value="tehran">ژئوفیزیک دانشگاه تهران</option>
+       <option value="jafari">لواء قم (جعفری)</option>
+       <option value="makkah">ام‌القری (مکه)</option>
+       <option value="mwl">اتحادیه جهانی (MWL)</option>
+      </select>
+     </div>
+     <div class="azan-group">
+      <div class="azan-head"><span>صبح</span><small>رنگ پالس و اختلاف دقیقه (بازه −۱۵ تا +۱۵)</small></div>
+      <div class="fx-gap6">
+       <input type="color" id="azanColorSobh" class="color-pick" title="رنگ پالس صبح">
+       <input type="number" id="offSobh" min="-15" max="15" class="w-52" title="اختلاف دقیقه صبح">
+       <button class="btn" id="testPulseSobh">تست پالس</button>
+      </div>
+     </div>
+     <div class="azan-group">
+      <div class="azan-head"><span>ظهر</span><small>رنگ پالس و اختلاف دقیقه</small></div>
+      <div class="fx-gap6">
+       <input type="color" id="azanColorZuhr" class="color-pick" title="رنگ پالس ظهر">
+       <input type="number" id="offZuhr" min="-15" max="15" class="w-52" title="اختلاف دقیقه ظهر">
+       <button class="btn" id="testPulseZuhr">تست پالس</button>
+      </div>
+     </div>
+     <div class="azan-group">
+      <div class="azan-head"><span>مغرب</span><small>رنگ پالس و اختلاف دقیقه</small></div>
+      <div class="fx-gap6">
+       <input type="color" id="azanColorMaghrib" class="color-pick" title="رنگ پالس مغرب">
+       <input type="number" id="offMaghrib" min="-15" max="15" class="w-52" title="اختلاف دقیقه مغرب">
+       <button class="btn" id="testPulseMaghrib">تست پالس</button>
+      </div>
+     </div>
+     <div class="status" id="testPulseStatus"></div>
+     <div class="toggle-grid">
+      <label class="toggle-cell"><span>نوتیفیکیشن وقت اذان</span><span class="switch"><input type="checkbox" id="notifyAzanEnabled"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>یادآور ۱۰ دقیقه قبل</span><span class="switch"><input type="checkbox" id="notifyBeforeAzan"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>پالس تمام‌صفحه اذان</span><span class="switch"><input type="checkbox" id="azanScreenPulse"><span class="slider"></span></span></label>
+     </div>
+     <div class="hint-faint">پالس ۳٫۶ ثانیه‌ای روی پنجره‌ها و حالت borderless نمایش داده می‌شود (در تمام‌صفحه‌ی انحصاری D3D ممکن است مخفی بماند).</div>
+    </div>
+
+    <div class="sec">
+     <div class="sec-title">ساعات کاری و تقویم</div>
+     <div class="row">
+      <div class="lbl">شروع ساعت کاری</div>
+      <div class="fx-gap6"><input type="time" id="workStartTime"></div>
+     </div>
+     <div class="toggle-grid">
+      <label class="toggle-cell"><span>محاسبه خودکار شروع (بالا آمدن ویندوز − ۳ دقیقه)</span><span class="switch"><input type="checkbox" id="workAutoStart"><span class="slider"></span></span></label>
+     </div>
+     <div class="status" id="workSessionInfo"></div>
+     <div class="hint-faint">پایان کار ثابت است: ۹ ساعت بعد از شروع (مثلاً ۸:۰۰ تا ۱۷:۰۰) و تا یک ساعت بعد از پایان، ویجت «پایان ساعت کاری» نشان می‌دهد. در حالت خودکار، ساعت شروعِ دستی فقط وقتی به کار می‌رود که ویندوز از روز قبل روشن مانده باشد.</div>
+     <div class="row">
+      <div class="lbl">تعطیلات آخر هفته و بسته‌شدن خودکار</div>
+      <div class="fx-gap6">
+       <select id="weekendMode"><option value="thufri">پنجشنبه و جمعه</option><option value="fri">فقط جمعه</option></select>
+       <select id="idleMs"><option value="15000">۱۵ ثانیه</option><option value="30000">۳۰ ثانیه</option><option value="45000">۴۵ ثانیه</option><option value="0">هرگز</option></select>
+      </div>
+     </div>
+    </div>
+   </section>
+
+   <!-- TAB 4: ACCOUNTS & SYSTEM -->
+   <section class="tab" id="tab-sync">
+    <div class="sec">
+     <div class="sec-title">
+      <span>حساب گوگل (Gmail + Calendar)</span>
+      <span class="pill-status" id="oauthStatus">متصل نیست</span>
+     </div>
+     <div class="row">
+      <div class="fx-wrap">
+       <button class="btn primary" id="oauthConnectBtn">ورود یک‌کلیکی در مرورگر</button>
+       <button class="btn" id="testGoogleBtn">همگام‌سازی</button>
+       <button class="btn danger" id="oauthDisconnectBtn">قطع</button>
+      </div>
+      <span class="status" id="googleSyncMsg"></span>
+     </div>
+     <details class="drawer" id="googleDrawer">
+      <summary>کلید رایگان Google OAuth یا روش فوری بدون کلید (ICS / App Password)</summary>
+      <div class="drawer-body">
+       <small class="hint-faint">۱. رایگان در Google Cloud نوع Desktop App بسازید و Client ID و Secret را وارد کنید، یا بدون نیاز به API از لینک ICS / App Password استفاده کنید:</small>
+       <div class="fx-gap6">
+        <input type="text" id="googleClientId" placeholder="Google OAuth Client ID (Desktop App)...">
+        <button class="btn" id="googleCloudBtn">ساخت کلید رایگان</button>
+       </div>
+       <div class="secret-row">
+        <input type="password" id="googleClientSecret" placeholder="Google Client Secret (در ساخت Desktop App گوگل نمایش داده می‌شود)...">
+        <button type="button" class="btn secret-edit" data-target="googleClientSecret">تغییر</button>
+       </div>
+       <div class="secret-row">
+        <input type="text" id="googleIcsUrl" placeholder="روش فوری تقویم بدون API: لینک محرمانه (.ics)...">
+        <button type="button" class="btn secret-edit" data-target="googleIcsUrl">تغییر</button>
+       </div>
+       <div class="fx-gap6">
+        <input type="text" id="gmailAddress" placeholder="Gmail IMAP Address...">
+        <div class="secret-row">
+         <input type="password" id="gmailAppPassword" placeholder="App Password 16 رقمی">
+         <button type="button" class="btn secret-edit" data-target="gmailAppPassword">تغییر</button>
+        </div>
+        <button class="btn" id="saveGoogleBtn">ذخیره</button>
+       </div>
+      </div>
+     </details>
+    </div>
+
+    <div class="sec">
+     <div class="sec-title">
+      <span>مایکروسافت (To Do + OneDrive)</span>
+      <span class="pill-status" id="msStatus">متصل نیست</span>
+     </div>
+     <div class="row">
+      <div class="fx-wrap">
+       <button class="btn primary" id="msConnectBtn">ورود در مرورگر</button>
+       <button class="btn" id="quickLocalOneDriveBtn" title="سینک خودکار با پوشه OneDrive ویندوز بدون نیاز به هیچ کلید">اتصال پوشه OneDrive (بدون کلید)</button>
+       <button class="btn" id="msSyncBtn">همگام‌سازی</button>
+       <button class="btn danger" id="msDisconnectBtn">قطع</button>
+      </div>
+      <span class="status" id="oneDriveSyncMsg"></span>
+     </div>
+     <div class="fx-gap6">
+      <input type="text" id="quickTodoInput" placeholder="افزودن کار جدید مستقیم به To Do یا OneDrive...">
+      <select id="quickTodoTarget" class="w-116">
+       <option value="ms-todo">To Do</option>
+       <option value="onedrive-cloud">OneDrive</option>
+       <option value="onedrive-local">لوکال</option>
+      </select>
+      <button class="btn" id="addTodoBtn">+ ثبت</button>
+     </div>
+     <div class="toggle-grid">
+      <label class="toggle-cell"><span>سینک MS To Do</span><span class="switch"><input type="checkbox" id="syncMsToDo"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>سینک فایل کلاد</span><span class="switch"><input type="checkbox" id="syncOneDriveCloud"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>نمایش انجام‌شده‌ها</span><span class="switch"><input type="checkbox" id="showDoneTodos"><span class="slider"></span></span></label>
+      <div class="toggle-cell"><span>تعداد کارها</span><select id="maxTodosShown" class="sel-compact"><option value="2">۲</option><option value="4">۴</option><option value="6">۶</option><option value="8">۸</option></select></div>
+     </div>
+     <details class="drawer" id="msDrawer">
+      <summary>کلید رایگان Azure (برای ورود مرورگر) و تنظیمات فایل OneDrive</summary>
+      <div class="drawer-body">
+       <small class="hint-faint">رایگان در Azure App Registration: پلتفرم Mobile &amp; Desktop با Redirect آدرس http://127.0.0.1 و Allow public client flows = Yes.</small>
+       <div class="fx-gap6">
+        <input type="text" id="msClientId" placeholder="Azure Application (Client) ID...">
+        <button class="btn" id="azurePortalBtn">ساخت کلید رایگان Azure</button>
+       </div>
+       <div class="fx-gap6">
+        <input type="text" id="oneDriveCloudPath" placeholder="widget-todo.md">
+        <button class="btn" id="listCloudBtn">لیست کلاد</button>
+        <button class="btn" id="createCloudBtn">ساخت کلاد</button>
+       </div>
+       <div class="search-pop" id="cloudFileChips"></div>
+       <div class="fx-gap6">
+        <input type="text" id="oneDriveLocalPath" placeholder="مسیر فایل محلی (اختیاری)...">
+        <button class="btn" id="browseTodoBtn">انتخاب</button>
+        <button class="btn" id="createTodoBtn">نمونه</button>
+       </div>
+       <div class="status" id="oneDriveDirHint"></div>
+      </div>
+     </details>
+    </div>
+
+    <div class="sec">
+     <div class="sec-title">سیستم و نگهداری</div>
+     <div class="row">
+      <div class="lbl">نمایشگر هدف (گوشه بالا-راست)</div>
+      <select id="displayIdSelect" class="w-220"></select>
+     </div>
+     <div class="row">
+      <div class="lbl">لایه قرارگیری ویجت</div>
+      <div class="seg" data-seg="zOrderMode">
+       <button data-val="desktop">سطح دسکتاپ</button>
+       <button data-val="topmost">همیشه رو</button>
+      </div>
+     </div>
+     <div class="toggle-grid">
+      <label class="toggle-cell"><span>قفل گوشه بالا-راست</span><span class="switch"><input type="checkbox" id="lockPosition"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>اجرا با ویندوز</span><span class="switch"><input type="checkbox" id="startWithWindows"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>بروزرسانی خودکار هنگام اجرا</span><span class="switch"><input type="checkbox" id="autoUpdate"><span class="slider"></span></span></label>
+     </div>
+     <div class="row">
+      <div class="lbl">نسخه و بروزرسانی گیت‌هاب<small>نسخه فعلی: <span id="appVersionBadge" class="badge-val">v2.0.0</span> · مخزن: PersianGlass</small></div>
+      <button class="btn" id="checkUpdateBtn">بررسی بروزرسانی</button>
+     </div>
+     <div class="status" id="updateStatusMsg"></div>
+     <div class="fx-wrap">
+      <button class="btn" id="exportBtn">پشتیبان JSON</button>
+      <button class="btn" id="importBtn">بازیابی JSON</button>
+      <button class="btn" id="resetPosBtn">بازنشانی بالا-راست</button>
+      <button class="btn" id="openDirBtn">پوشه دیتا</button>
+      <button class="btn danger" id="resetAllBtn">بازگردانی پیش‌فرض</button>
+     </div>
+    </div>
+   </section>
+
+   <!-- TAB 5: DEVELOPER MODE -->
+   <section class="tab" id="tab-dev">
+    <div class="sec">
+     <div class="sec-title">تست هشدار اذان</div>
+     <div class="hint-faint">همان سکانس واقعی: ویجت ۵ ثانیه با انیمیشن اذان روی همهٔ پنجره‌ها می‌آید و ثابت می‌ماند، بعد ۴٫۵ ثانیه پالس تمام‌صفحه (یک پالس، مکث، سپس چهار پالس پشت سر هم) و تا پایان پالس ویجت روی صفحه می‌ماند؛ بعد به لایهٔ عادی برمی‌گردد و انیمیشن اذان روی خود ویجت ۵ دقیقه ادامه دارد.</div>
+     <div class="fx-wrap">
+      <button class="btn primary" id="testAzanBtn">پخش سکانس اذان (نوبت بعدی)</button>
+      <button class="btn" id="testWorkEndBtn">تست پالس پایان ساعت کاری (سبز)</button>
+      <button class="btn" id="stopAzanBtn">توقف</button>
+      <button class="btn" id="azanLogDirBtn">پوشهٔ لاگ</button>
+     </div>
+     <div class="status" id="testAzanStatus"></div>
+     <div class="status" id="testWorkEndStatus"></div>
+     <div class="hint-faint">پالس پایان ساعت کاری دقیقاً همان ساختار اذان است، با رنگ سبز: ویجت ۵ ثانیه روی پنجره‌ها + پالس تمام‌صفحه + ناپدید شدن + درخشش سبز ۵ دقیقه‌ای. خودکار ۵ دقیقه قبل از پایان ساعت کاری و فقط در روزهای کاری پخش می‌شود.</div>
+     <pre class="dev-log" id="devAzanLog"></pre>
+    </div>
+
+    <div class="sec">
+     <div class="sec-title">حالت‌های آب‌وهوا</div>
+     <div class="row">
+      <div class="lbl">پیش‌نمایش صحنه<small>فقط تا زمانی که ویجت باز است؛ با بستن ویجت پاک می‌شود</small></div>
+      <select id="weatherPreviewMode" class="w-220">
+       <option value="">واقعی (خاموش)</option>
+       <option value="clear">آفتابی</option>
+       <option value="partly">نیمه‌ابری</option>
+       <option value="rain">بارانی</option>
+       <option value="storm">رعدوبرق</option>
+       <option value="snow">برفی</option>
+       <option value="fog">مه‌آلود</option>
+       <option value="dust">گردوغبار</option>
+       <option value="heat">گرمای شدید</option>
+       <option value="cold">سرمای شدید</option>
+      </select>
+     </div>
+     <div class="status" id="weatherPreviewStatus"></div>
+    </div>
+
+    <div class="sec">
+     <div class="sec-title">اتصال به سرورهای آب‌وهوا</div>
+     <div class="hint-faint">منابع: api.open-meteo.com · air-quality-api.open-meteo.com · air.tehran.ir (فقط تهران)</div>
+     <div class="status" id="weatherConnStatus"></div>
+     <div class="fx-wrap">
+      <button class="btn" id="weatherConnTestBtn">تست اتصال</button>
+      <button class="btn" id="weatherRefreshBtn">بروزرسانی الان</button>
+     </div>
+    </div>
+   </section>
+  </div>
+ </div>
+</div>
+<script src="./settings-schema.js"></script>
+<script src="./appearance.js"></script>
+<script src="./settings.js"></script>
+</body>
+</html>

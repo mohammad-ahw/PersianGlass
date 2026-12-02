@@ -1,0 +1,2565 @@
+'use strict';
+
+const {
+  app,
+  BrowserWindow,
+  Tray,
+  ipcMain,
+  screen,
+  nativeImage,
+  Notification,
+  powerMonitor,
+  shell,
+  safeStorage,
+  dialog,
+  systemPreferences,
+} = require('electron');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const zlib = require('zlib');
+
+const LOGIC = require('./src/logic');
+const calendar = require('./src/calendar');
+const prayer = require('./src/prayer');
+const weather = require('./src/weather');
+const { createWeatherRefresher } = require('./src/weather-scheduler');
+const googleSync = require('./src/google-sync');
+const onedriveSync = require('./src/onedrive-sync');
+const winGlass = require('./src/win-glass');
+const settingsSchema = require('./src/settings-schema');
+const settingsStore = require('./src/settings-store');
+const appearanceMath = require('./src/appearance');
+const updater = require('./src/updater');
+
+const APP_DISPLAY_NAME = 'Persian Glass Widget';
+const APP_USER_MODEL_ID = 'com.persian.glasswidget';
+const APP_ICON_PNG = path.join(__dirname, 'assets', 'icon.png');
+const APP_ICON_ICO = path.join(__dirname, 'assets', 'icon.ico');
+// Windows shows the app identity (name + icon) in the taskbar, Alt+Tab, tray tooltip and toast
+// headers, so set it before the single-instance lock and before any window exists.
+// The settings folder is named after the package, so renaming the app for the UI must not move
+// the user's settings, holiday overrides and backups into a fresh directory.
+app.setName(APP_DISPLAY_NAME);
+app.setPath('userData', path.join(app.getPath('appData'), 'persian-glass-widget'));
+app.setAppUserModelId(APP_USER_MODEL_ID);
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+
+const AZAN_COLORS = { sobh: '#9fb8ff', zuhr: '#fff1c2', maghrib: '#ff8a4c' };
+const AZAN_LABELS = { sobh: 'صبح', zuhr: 'ظهر', maghrib: 'مغرب' };
+// Work-end reminder: same sequence as the Azan alarm, painted green.
+const WORK_END_COLOR = '#6fe3a0';
+const WORK_END_LABEL = 'پایان ساعت کاری';
+
+/** The configured pulse/azan colour of one prayer, falling back to its default. */
+function azanColorFor(key) {
+  const saved = settings && settings.azanColors ? settings.azanColors[key] : '';
+  if (/^#[0-9a-f]{6}$/i.test(String(saved || ''))) return String(saved);
+  return AZAN_COLORS[key] || '#ff8a4c';
+}
+
+/**
+ * Developer-mode weather scenes. Only the raw reading the renderer derives its visuals from is
+ * swapped, so every effect (sky, particles, icon, label) follows the real pipeline.
+ */
+const WEATHER_PREVIEWS = {
+  clear: { t: 26, wmo: 0, w: 8, g: 15, p: 0, cc: 4, vis: 25, dust: 0, aqi: 42 },
+  partly: { t: 21, wmo: 2, w: 12, g: 22, p: 0, cc: 55, vis: 20, dust: 0, aqi: 72 },
+  rain: { t: 15, wmo: 63, w: 18, g: 30, p: 4, cc: 95, vis: 8, dust: 0, aqi: 61 },
+  storm: { t: 14, wmo: 95, w: 36, g: 56, p: 9, cc: 100, vis: 5, dust: 0, aqi: 55 },
+  snow: { t: -2, wmo: 73, w: 20, g: 34, p: 2, cc: 90, vis: 2, dust: 0, aqi: 45 },
+  fog: { t: 9, wmo: 45, w: 4, g: 8, p: 0, cc: 80, vis: 0.6, dust: 0, aqi: 80 },
+  dust: { t: 32, wmo: 0, w: 26, g: 46, p: 0, cc: 20, vis: 4, dust: 320, aqi: 168 },
+  heat: { t: 43, wmo: 0, w: 10, g: 20, p: 0, cc: 3, vis: 20, dust: 0, aqi: 95 },
+  cold: { t: -12, wmo: 0, w: 30, g: 50, p: 0, cc: 30, vis: 10, dust: 0, aqi: 58 },
+};
+const CORNER_MARGIN = 12;
+
+function getShadowPad() {
+  return 56;
+}
+
+let mainWin = null;
+let settingsWin = null;
+let menuWin = null;
+let pulseWins = [];
+let tray = null;
+let settings = null;
+let cachedWeather = null;
+let weatherRefresher = null;
+let googleState = { events: [], unreadCount: null, latestSubject: '' };
+let todosState = [];
+let todoWatcher = null;
+let lastCityIsoDate = '';
+let isQuitting = false;
+let userHidden = false;
+let calMonthOffset = 0;
+let workSession = null;
+let weatherIntervalId = null;
+let minuteAlignTimer = null;
+let previewActive = false;
+let previewDims = null;
+let previewIdleTimer = null;
+let previewResizeTimer = null;
+let lastRecoveryAt = 0;
+let minimizeRecoverTimer = null;
+let dragRestoreTimer = null;
+let menuBlurTimer = null;
+let azanElevated = false;
+let azanSeqTimer1 = null;
+let azanSeqTimer2 = null;
+let azanSeqTimer3 = null;
+let azanRaiseTimer = null;
+let lastCardWidth = 256;
+let lastCardHeight = 200;
+let lastNeedsScroll = false;
+let lastFullscreenBusy = false;
+
+let lastAzanNotifiedKey = '';
+let lastPreAzanNotifiedKey = '';
+let azanPreviewUntil = 0;
+let azanPreviewTimer = null;
+// Which prayer the developer-mode test is showing; the widget needs it to paint the right label/colour.
+let azanPreviewKey = '';
+let workEndPulseUntil = 0;
+let workEndPulseTimer = null;
+let lastWorkEndKey = '';
+let weatherPreviewMode = '';
+let lastWallSampleKey = '';
+let cachedWallAccent = null;
+let cachedWallBackdrop = null;
+let lastSentWallKey = '';
+
+// Cached Azan schedule for (cityIsoDate + coords + tz + method + offsets)
+let cachedAzan = {
+  cacheKey: '',
+  sr: 413,
+  ss: 1012,
+  todayTimes: [],
+  tomorrowSobh: 324,
+};
+
+function getTargetDisplay() {
+  const displays = screen.getAllDisplays();
+  if (settings?.displayId) {
+    const match = displays.find(d => d.id === settings.displayId);
+    if (match) return match;
+  }
+  return screen.getPrimaryDisplay();
+}
+
+/**
+ * Samples TranscodedWallpaper specifically under the widget's top-right desktop region
+ * to derive adaptive ink contrast (>= 4.5) and harmonic accent glass RGB.
+ */
+function sampleWallpaperUnderWidget(bounds = null) {
+  const b = bounds || (mainWin && !mainWin.isDestroyed() ? mainWin.getBounds() : null);
+  const disp = b ? screen.getDisplayMatching(b) : getTargetDisplay();
+  const db = disp.bounds;
+  const pad = getShadowPad();
+  const rx = b ? Math.max(0, Math.min(0.95, (b.x + pad - db.x) / Math.max(1, db.width))) : 0.78;
+  const ry = b ? Math.max(0, Math.min(0.95, (b.y + pad - db.y) / Math.max(1, db.height))) : 0.02;
+  const rw = b ? Math.max(0.05, Math.min(1 - rx, (b.width - pad * 2) / Math.max(1, db.width))) : 0.20;
+  const rh = b ? Math.max(0.05, Math.min(1 - ry, (b.height - pad * 2) / Math.max(1, db.height))) : 0.35;
+
+  try {
+    const tw = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Themes', 'TranscodedWallpaper');
+    if (fs.existsSync(tw)) {
+      const st = fs.statSync(tw);
+      const sampleKey = `${st.mtimeMs}|${Math.round(rx * 50)}|${Math.round(ry * 50)}|${Math.round(rw * 50)}|${Math.round(rh * 50)}`;
+      if (sampleKey === lastWallSampleKey && cachedWallAccent) return cachedWallAccent;
+
+      const img = nativeImage.createFromPath(tw);
+      if (!img.isEmpty()) {
+        const W = 48;
+        const H = 30;
+        const bmp = img.resize({ width: W, height: H }).toBitmap();
+        const x0 = Math.floor(rx * W);
+        const x1 = Math.min(W, Math.max(x0 + 1, Math.ceil((rx + rw) * W)));
+        const y0 = Math.floor(ry * H);
+        const y1 = Math.min(H, Math.max(y0 + 1, Math.ceil((ry + rh) * H)));
+
+        let wR = 0, wG = 0, wB = 0, wTotal = 0;
+        let lumSum = 0, pxCount = 0;
+        const toLin = c => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+
+        for (let y = y0; y < y1; y++) {
+          for (let x = x0; x < x1; x++) {
+            const idx = (y * W + x) * 4;
+            const bCh = bmp[idx], gCh = bmp[idx + 1], rCh = bmp[idx + 2];
+            const relLum = 0.2126 * toLin(rCh) + 0.7152 * toLin(gCh) + 0.0722 * toLin(bCh);
+            lumSum += relLum;
+            pxCount++;
+            const max = Math.max(rCh, gCh, bCh);
+            const min = Math.min(rCh, gCh, bCh);
+            const sat = max > 0 ? (max - min) / max : 0;
+            const weight = (0.15 + sat * 2.2) * (relLum > 0.03 && relLum < 0.85 ? 1.0 : 0.25);
+            wR += rCh * weight;
+            wG += gCh * weight;
+            wB += bCh * weight;
+            wTotal += weight;
+          }
+        }
+        if (pxCount > 0 && wTotal > 0) {
+          const wallLuminance = lumSum / pxCount;
+          const res = {
+            rgb: [Math.round(wR / wTotal), Math.round(wG / wTotal), Math.round(wB / wTotal)],
+            wallLuminance: Math.round(wallLuminance * 1000) / 1000,
+          };
+          lastWallSampleKey = sampleKey;
+          cachedWallAccent = res;
+          return res;
+        }
+      }
+    }
+  } catch {}
+  return { rgb: null, wallLuminance: 0.12 };
+}
+
+/** Windows accent colour as [r,g,b]; Windows' default blue when unavailable. */
+function readSystemAccentRgb() {
+  try {
+    const val = systemPreferences.getAccentColor();
+    if (typeof val === 'string' && val.length >= 6) {
+      return [
+        parseInt(val.slice(0, 2), 16) || 0,
+        parseInt(val.slice(2, 4), 16) || 120,
+        parseInt(val.slice(4, 6), 16) || 212,
+      ];
+    }
+  } catch {}
+  return [0, 120, 212];
+}
+
+function getWindowsAccentInfo() {
+  const sample = sampleWallpaperUnderWidget();
+  const accentRgb = readSystemAccentRgb();
+  // Text/highlight accent follows the wallpaper; the card tint of the 'accent' tone mixes the
+  // Windows accent in, so changing the Windows accent colour is visible in the widget and the
+  // tone cannot collapse into the neutral board on a dark wallpaper.
+  const [r, g, b] = sample.rgb || accentRgb;
+  const sr = Math.round(r + (255 - r) * 0.54);
+  const sg = Math.round(g + (255 - g) * 0.54);
+  const sb = Math.round(b + (255 - b) * 0.54);
+  const [gr, gg, gb] = appearanceMath.accentGlassRgb(sample.rgb, accentRgb);
+  const hex2 = n => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0');
+  return {
+    hex: `#${hex2(r)}${hex2(g)}${hex2(b)}`,
+    softHex: `#${hex2(sr)}${hex2(sg)}${hex2(sb)}`,
+    softRgb: `${sr}, ${sg}, ${sb}`,
+    glassRgb: `${gr}, ${gg}, ${gb}`,
+    wallLuminance: sample.wallLuminance,
+    accentBgr: ((gb & 0xff) << 16) | ((gg & 0xff) << 8) | (gr & 0xff),
+  };
+}
+
+function getWallpaperBackdrop(bounds = null) {
+  const b = bounds || (mainWin && !mainWin.isDestroyed() ? mainWin.getBounds() : null);
+  const disp = b ? screen.getDisplayMatching(b) : getTargetDisplay();
+  const db = disp.bounds;
+  const pad = getShadowPad();
+  const cardX = b ? b.x + pad : db.x + db.width - 256 - CORNER_MARGIN;
+  const cardY = b ? b.y + pad : db.y + CORNER_MARGIN;
+  const offsetX = cardX - db.x;
+  const offsetY = cardY - db.y;
+
+  try {
+    const tw = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Themes', 'TranscodedWallpaper');
+    if (fs.existsSync(tw)) {
+      const st = fs.statSync(tw);
+      const wallKey = `${st.mtimeMs}|${disp.id}|${db.width}x${db.height}`;
+      if (!cachedWallBackdrop || cachedWallBackdrop.wallKey !== wallKey) {
+        const img = nativeImage.createFromPath(tw);
+        if (!img.isEmpty()) {
+          const sz = img.getSize();
+          const scale = Math.max(db.width / Math.max(1, sz.width), db.height / Math.max(1, sz.height));
+          const scaledW = Math.max(1, Math.round(sz.width * scale));
+          const scaledH = Math.max(1, Math.round(sz.height * scale));
+          const cropX = Math.max(0, (scaledW - db.width) / 2);
+          const cropY = Math.max(0, (scaledH - db.height) / 2);
+          const dataUrl = 'data:image/jpeg;base64,' + img.resize({ width: scaledW, height: scaledH }).toJPEG(88).toString('base64');
+          cachedWallBackdrop = { wallKey, dataUrl, scaledW, scaledH, cropX, cropY };
+        }
+      }
+      if (cachedWallBackdrop) {
+        return {
+          wallKey: cachedWallBackdrop.wallKey,
+          dataUrl: cachedWallBackdrop.dataUrl,
+          metrics: {
+            offsetX,
+            offsetY,
+            scaledW: cachedWallBackdrop.scaledW,
+            scaledH: cachedWallBackdrop.scaledH,
+            cropX: cachedWallBackdrop.cropX,
+            cropY: cachedWallBackdrop.cropY,
+          },
+        };
+      }
+    }
+  } catch {}
+  return { wallKey: '', dataUrl: '', metrics: null };
+}
+
+function getLoginItemOpenAtLogin() {
+  try {
+    const opts = { path: process.execPath };
+    if (!app.isPackaged) opts.args = [app.getAppPath()];
+    return Boolean(app.getLoginItemSettings(opts).openAtLogin);
+  } catch {
+    return false;
+  }
+}
+
+/** Every key comes from src/settings-schema.js; only process state is added here. */
+function getDefaultSettings() {
+  return {
+    ...settingsSchema.defaults(),
+    schemaVersion: settingsSchema.SCHEMA_VERSION,
+    startWithWindows: getLoginItemOpenAtLogin(),
+  };
+}
+
+function getDataPaths() {
+  const dir = app.getPath('userData');
+  return {
+    dir,
+    settingsFile: path.join(dir, 'settings.json'),
+    weatherCacheFile: path.join(dir, 'weather-cache.json'),
+    workSessionFile: path.join(dir, 'work-session.json'),
+  };
+}
+
+/**
+ * Encrypts sensitive strings strictly using Windows DPAPI via safeStorage.
+ * Never falls back to plaintext base64 if safeStorage is unavailable.
+ */
+function encryptSecret(plain) {
+  if (!plain) return '';
+  try {
+    if (safeStorage.isEncryptionAvailable()) {
+      return 'enc:' + safeStorage.encryptString(String(plain)).toString('base64');
+    }
+  } catch {}
+  return '';
+}
+
+function decryptSecret(stored) {
+  if (!stored || typeof stored !== 'string') return '';
+  try {
+    if (stored.startsWith('enc:') && safeStorage.isEncryptionAvailable()) {
+      return safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'));
+    }
+  } catch {}
+  return '';
+}
+
+function normalizeAzanOffsets(src) {
+  return settingsSchema.normalizeAzanOffsets(src, settings?.azanOffsets);
+}
+
+function loadSettings() {
+  const defaults = getDefaultSettings();
+  const { settingsFile } = getDataPaths();
+  try {
+    if (!fs.existsSync(settingsFile)) return defaults;
+    const parsed = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+    // Migration is pure and only reinterprets files written before schema 13, so a saved
+    // 'matte' (or 'liquid') choice is preserved on every later load.
+    const merged = settingsSchema.migrateSettings(parsed, defaults);
+    merged.startWithWindows = getLoginItemOpenAtLogin();
+    // Migrate a plaintext legacy ICS URL into an encrypted safeStorage entry.
+    if (parsed.googleIcsUrl && !parsed.googleIcsUrlEnc) {
+      const enc = encryptSecret(parsed.googleIcsUrl);
+      if (enc) merged.googleIcsUrlEnc = enc;
+    }
+    delete merged.googleIcsUrl;
+    return merged;
+  } catch (error) {
+    settingsStore.logError(settingsStore.logDirFor(settingsFile), 'failed to load settings.json', error);
+    return defaults;
+  }
+}
+
+function saveSettings() {
+  const { settingsFile } = getDataPaths();
+  const res = settingsStore.saveSettingsFile(settingsFile, settings);
+  if (!res.ok) console.error('settings save failed; see logs/settings.log');
+  return res.ok;
+}
+
+function getPublicSettings() {
+  const oauthJson = decryptSecret(settings.googleOAuthEnc);
+  let oauthEmail = settings.googleOAuthEmail || '';
+  if (!oauthEmail && oauthJson) {
+    try { oauthEmail = JSON.parse(oauthJson).email || ''; } catch {}
+  }
+  const msJson = decryptSecret(settings.msOAuthEnc);
+  let msEmail = settings.msOAuthEmail || '';
+  if (!msEmail && msJson) {
+    try { msEmail = JSON.parse(msJson).email || ''; } catch {}
+  }
+  // Secrets are write-only: the settings page learns whether one is stored, never its value.
+  const {
+    googleClientSecretEnc, googleOAuthEnc, googleIcsUrlEnc, gmailAppPasswordEnc, msOAuthEnc,
+    ...publicSettings
+  } = settings;
+  return {
+    ...publicSettings,
+    safeStorageAvailable: safeStorage.isEncryptionAvailable(),
+    secretFlags: {
+      googleClientSecret: Boolean(googleClientSecretEnc),
+      googleIcsUrl: Boolean(googleIcsUrlEnc),
+      gmailAppPassword: Boolean(gmailAppPasswordEnc),
+    },
+    googleOAuthEmail: oauthEmail,
+    msOAuthEmail: msEmail,
+    offsetSobh: settings.azanOffsets.sobh,
+    offsetZuhr: settings.azanOffsets.zuhr,
+    offsetMaghrib: settings.azanOffsets.maghrib,
+    oneDriveDetectedDir: onedriveSync.detectLocalOneDriveDir(),
+    windowsAccent: getWindowsAccentInfo(),
+    displays: screen.getAllDisplays().map((d, idx) => ({
+      id: d.id,
+      label: d.label || `نمایشگر ${LOGIC.fa(idx + 1)} (${d.bounds.width}×${d.bounds.height})`,
+      primary: d.id === screen.getPrimaryDisplay().id,
+    })),
+  };
+}
+
+function loadWeatherCache() {
+  try {
+    const { weatherCacheFile } = getDataPaths();
+    if (!fs.existsSync(weatherCacheFile)) return null;
+    const entry = JSON.parse(fs.readFileSync(weatherCacheFile, 'utf8'));
+    if (!entry?.data?.current) return null;
+    const sameCity = entry.data.cityName === settings.cityName
+      && Math.abs(entry.latitude - settings.latitude) < 0.05
+      && Math.abs(entry.longitude - settings.longitude) < 0.05;
+    if (!sameCity || Date.now() - entry.savedAt > 12 * 3600 * 1000) return null;
+    return entry.data;
+  } catch {
+    return null;
+  }
+}
+
+function saveWeatherCache(data) {
+  try {
+    const { dir, weatherCacheFile } = getDataPaths();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(weatherCacheFile, JSON.stringify({
+      latitude: settings.latitude,
+      longitude: settings.longitude,
+      savedAt: Date.now(),
+      data,
+    }), 'utf8');
+  } catch {}
+}
+
+function getCityClock(now = new Date()) {
+  const tz = cachedWeather?.timezone || undefined;
+  return calendar.cityClock(tz, now);
+}
+
+/**
+ * The workday does not start at a fixed clock time: it starts when this Windows session came up,
+ * three minutes earlier (the user is already at the desk before the app appears). The value is
+ * written to disk once per day, so closing and reopening the widget keeps the same start time.
+ */
+function readWorkSession() {
+  try {
+    const { workSessionFile } = getDataPaths();
+    const saved = JSON.parse(fs.readFileSync(workSessionFile, 'utf8'));
+    return saved && typeof saved.date === 'string' && Number.isFinite(Number(saved.start)) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveWorkSession(session) {
+  try {
+    const { dir, workSessionFile } = getDataPaths();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(workSessionFile, JSON.stringify(session), 'utf8');
+  } catch {}
+}
+
+/** Minute-of-day of the last boot, or null when the machine booted on an earlier day. */
+function bootMinuteOn(clock) {
+  try {
+    const boot = getCityClock(new Date(Date.now() - Math.max(0, os.uptime()) * 1000));
+    return boot.isoDate === clock.isoDate ? boot.min : null;
+  } catch {
+    return null;
+  }
+}
+
+function ensureWorkSession(clock = getCityClock(new Date())) {
+  if (workSession && workSession.date === clock.isoDate) return workSession;
+  const saved = readWorkSession();
+  if (saved && saved.date === clock.isoDate) {
+    workSession = { date: saved.date, start: Math.max(0, Math.min(1439, Math.round(Number(saved.start)))) };
+    return workSession;
+  }
+  const bootMin = bootMinuteOn(clock);
+  // Boot − 3 minutes; a machine that has been up since yesterday falls back to the usual start.
+  let start = bootMin == null ? Number(settings?.workStart) : bootMin - 3;
+  if (!Number.isFinite(start)) start = 420;
+  workSession = { date: clock.isoDate, start: Math.max(0, Math.min(1439, Math.round(start))) };
+  saveWorkSession(workSession);
+  return workSession;
+}
+
+/**
+ * Effective start/end of today. Start is automatic (Windows boot − 3 min, remembered for the day)
+ * unless the user turns «workAutoStart» off, which falls back to the start time from settings.
+ * The end is never configured: it is always exactly nine hours after the start.
+ */
+function workTimesFor(clock = getCityClock(new Date())) {
+  const session = ensureWorkSession(clock);
+  const manual = Number(settings?.workStart);
+  const start = settings?.workAutoStart === false && Number.isFinite(manual) ? Math.round(manual) : session.start;
+  const bounded = Math.max(0, Math.min(1439, start));
+  return { start: bounded, end: Math.min(1439, bounded + 9 * 60) };
+}
+
+/**
+ * Caches daily Azan times (including tomorrow's actual Sobh) per city day/method/offsets
+ * so minute ticks and notifications never rebuild full renderer state payloads.
+ */
+function getCachedAzan(clock) {
+  const tzHours = typeof cachedWeather?.utcOffsetHours === 'number'
+    ? cachedWeather.utcOffsetHours
+    : -(clock.date.getTimezoneOffset()) / 60;
+  const offs = settings.azanOffsets || { sobh: 0, zuhr: 0, maghrib: 0 };
+  const method = settings.azanMethod || 'tehran';
+  const key = `${clock.isoDate}|${settings.latitude.toFixed(3)}|${settings.longitude.toFixed(3)}|${tzHours}|${method}|${offs.sobh}|${offs.zuhr}|${offs.maghrib}`;
+  if (cachedAzan.cacheKey === key) return cachedAzan;
+
+  const today = prayer.computeSunAndAzan(clock.date, settings.latitude, settings.longitude, tzHours, method, offs);
+  const tomorrowDate = new Date(clock.date.getFullYear(), clock.date.getMonth(), clock.date.getDate() + 1, 12);
+  const tomorrow = prayer.computeSunAndAzan(tomorrowDate, settings.latitude, settings.longitude, tzHours, method, offs);
+
+  cachedAzan = {
+    cacheKey: key,
+    sr: today.sr,
+    ss: today.ss,
+    todayTimes: [
+      ['sobh', 'صبح', today.sobh, azanColorFor('sobh')],
+      ['zuhr', 'ظهر', today.zuhr, azanColorFor('zuhr')],
+      ['maghrib', 'مغرب', today.maghrib, azanColorFor('maghrib')],
+    ],
+    tomorrowSobh: tomorrow.sobh,
+  };
+  return cachedAzan;
+}
+
+function buildStatePayload(now = new Date()) {
+  const wx = cachedWeather;
+  const clock = getCityClock(now);
+  lastCityIsoDate = clock.isoDate;
+  const workTimes = workTimesFor(clock);
+
+  const todayInfo = calendar.getDateInfo(clock.date, clock.date, settings.weekendMode || 'thufri');
+  const az = getCachedAzan(clock);
+  const nextHol = calendar.getNextOfficialHoliday(clock.date, settings.weekendMode || 'thufri');
+
+  let viewYear = todayInfo.year;
+  let viewMonth = todayInfo.month + calMonthOffset;
+  while (viewMonth > 12) { viewMonth -= 12; viewYear += 1; }
+  while (viewMonth < 1) { viewMonth += 12; viewYear -= 1; }
+  const gridCells = calendar.buildMonthGrid(viewYear, viewMonth, clock.date, settings.weekendMode || 'thufri');
+  const viewYearRegistered = calendar.hasYear(viewYear);
+
+  const forecastView = weather.buildForecastView(wx, clock, settings.weekendMode || 'thufri');
+  // Developer mode swaps the live reading for a synthetic scene without touching cachedWeather.
+  const weatherPreview = WEATHER_PREVIEWS[weatherPreviewMode] || null;
+  const curAqi = weatherPreview ? weatherPreview.aqi : wx?.aqi?.usAqi;
+  const hasAqi = typeof curAqi === 'number' && Number.isFinite(curAqi);
+  const hasWeather = Boolean(weatherPreview || wx?.current);
+  const fetchedAt = wx?.fetchedAt || null;
+  const isWeatherStale = Boolean(fetchedAt && (Date.now() - fetchedAt > 90 * 60 * 1000));
+
+  const weatherRaw = weatherPreview ? { ...weatherPreview } : hasWeather ? {
+    t: wx.current.t,
+    wmo: wx.current.wmo,
+    w: wx.current.w,
+    g: wx.current.g,
+    p: wx.current.p,
+    cc: wx.current.cc,
+    vis: wx.current.vis,
+    dust: wx.aqi?.dust ?? 0,
+    aqi: hasAqi ? curAqi : 0,
+  } : null;
+
+  return {
+    nowEpoch: now.getTime(),
+    cityTimeZone: clock.timeZone,
+    m: clock.min,
+    sec: clock.sec,
+    d: clock.dow,
+    cityLat: settings.latitude,
+    sr: az.sr,
+    ss: az.ss,
+    azTimes: az.todayTimes,
+    tomorrowSobh: az.tomorrowSobh,
+    hasWeather,
+    weatherRaw,
+    curTemp: hasWeather ? Math.round(weatherPreview ? weatherPreview.t : wx.current.t) : null,
+    todayMin: hasWeather ? forecastView.todayMin : null,
+    todayMax: hasWeather ? forecastView.todayMax : null,
+    fetchedAt,
+    isWeatherStale,
+    aq: hasAqi ? curAqi : null,
+    aqiSource: wx?.aqi?.source || null,
+    hasAqi,
+    persianDateText: `${todayInfo.dayName} ${calendar.toPersianDigits(todayInfo.day)} ${todayInfo.monthName}`,
+    gregorianText: calendar.formatGregorianDate(clock.date),
+    isOfficialHoliday: todayInfo.isOfficialHoliday,
+    officialHolidayTitle: todayInfo.holidayTitle,
+    monthTitle: `${calendar.PERSIAN_MONTHS[viewMonth]} ${calendar.toPersianDigits(viewYear)}`,
+    monthGregorianSpan: calendar.getGregorianSpanLabel(viewYear, viewMonth),
+    calendarYearMissingNotice: viewYearRegistered ? '' : 'تعطیلات رسمی این سال ثبت نشده',
+    nextHolidayTitle: nextHol?.title || '—',
+    nextHolidayDays: typeof nextHol?.daysRemaining === 'number' ? String(nextHol.daysRemaining) : '',
+    calendarCells: gridCells,
+    hourly: forecastView.hourlyUntil18,
+    days: forecastView.upcomingDays,
+    // Appearance / layout / font / section settings are projected from the schema, the only
+    // place that decides what the renderer consumes.
+    ...settingsSchema.payloadFor(settings),
+    // Today's work session: start = Windows boot − 3 min (persisted for the day), end = start + the
+    // configured 9 hours. These override the plain settings values the schema projects.
+    workStart: workTimes.start,
+    workEnd: workTimes.end,
+    scroll: lastNeedsScroll,
+    // Set by the developer-mode Azan test so the widget plays its Azan animation like a real Azan.
+    // The key tells the renderer which prayer is being tested (label, colour and icon follow it).
+    azanPreview: Date.now() < azanPreviewUntil,
+    azanPreviewKey: Date.now() < azanPreviewUntil ? azanPreviewKey : '',
+    // Green work-end look: the widget keeps its Azan animation in green for 5 minutes.
+    workEndPulse: Date.now() < workEndPulseUntil,
+    // The settings page lets each prayer pick its colour; the renderer paints its own animation
+    // with the same value the pulse overlay uses.
+    azanColors: settings ? { ...(settings.azanColors || AZAN_COLORS) } : { ...AZAN_COLORS },
+    ...(settings.glassBlur ? (() => {
+      const wb = getWallpaperBackdrop();
+      const res = { wallMetrics: wb.metrics };
+      if (wb.wallKey && wb.wallKey !== lastSentWallKey && wb.dataUrl) {
+        lastSentWallKey = wb.wallKey;
+        res.wallDataUrl = wb.dataUrl;
+      }
+      return res;
+    })() : {}),
+    windowsAccent: getWindowsAccentInfo(),
+    googleEvents: googleState.events,
+    googleUnreadCount: googleState.unreadCount,
+    googleLatestSubject: googleState.latestSubject,
+    todos: todosState.map(({ id, title, done, source }) => ({ id, title, done, source })),
+  };
+}
+
+function pushState() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  mainWin.webContents.send('widget:state', buildStatePayload(new Date()));
+}
+
+function applyWindowGlass() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  winGlass.applyNativeGlass(mainWin, { mode: 'none' });
+}
+
+function reanchorWindow(cardW = lastCardWidth, cardH = lastCardHeight) {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  lastCardWidth = Math.max(200, Math.min(500, Math.ceil(cardW)));
+  lastCardHeight = Math.max(100, Math.ceil(cardH));
+
+  const pad = getShadowPad();
+  const disp = getTargetDisplay();
+  const wa = disp.workArea;
+  const target = LOGIC.anchorTopRight(wa, lastCardWidth, lastCardHeight, CORNER_MARGIN);
+  const scrollChanged = target.scroll !== lastNeedsScroll;
+  lastNeedsScroll = target.scroll;
+
+  let nextBounds;
+  if (settings.lockPosition !== false) {
+    nextBounds = {
+      x: target.x - pad,
+      y: target.y - pad,
+      width: target.width + pad * 2,
+      height: target.height + pad * 2,
+    };
+  } else {
+    const cur = mainWin.getBounds();
+    const curRightEdge = cur.x + cur.width;
+    const width = target.width + pad * 2;
+    const height = target.height + pad * 2;
+    const clampedX = Math.max(wa.x - pad, Math.min(wa.x + wa.width + pad - width, curRightEdge - width));
+    const clampedY = Math.max(wa.y - pad, Math.min(wa.y + wa.height + pad - height, cur.y));
+    nextBounds = { x: Math.round(clampedX), y: Math.round(clampedY), width: Math.round(width), height: Math.round(height) };
+  }
+
+  const b = mainWin.getBounds();
+  if (Math.abs(b.x - nextBounds.x) >= 1 || Math.abs(b.y - nextBounds.y) >= 1
+      || Math.abs(b.width - nextBounds.width) >= 1 || Math.abs(b.height - nextBounds.height) >= 1) {
+    mainWin.setBounds(nextBounds);
+  }
+  if (settings.glassBlur) {
+    const wb = getWallpaperBackdrop(nextBounds);
+    if (wb.metrics) mainWin.webContents.send('widget:wall-pos', wb.metrics);
+  }
+  if (scrollChanged) pushState();
+}
+
+function initWeatherRefresher() {
+  weatherRefresher = createWeatherRefresher(
+    () => weather.fetchWeatherAndAqi(settings.cityName, settings.latitude, settings.longitude),
+    data => {
+      cachedWeather = data;
+      saveWeatherCache(data);
+      cachedAzan.cacheKey = '';
+      pushState();
+    },
+    () => {
+      pushState();
+    }
+  );
+}
+
+function refreshWeather() {
+  if (!weatherRefresher) initWeatherRefresher();
+  return weatherRefresher.run();
+}
+
+/** Developer-mode status snapshot: cached reading, backoff and which providers answered. */
+function getWeatherStatus() {
+  const wx = cachedWeather;
+  const st = weatherRefresher && weatherRefresher.getStatus ? weatherRefresher.getStatus() : null;
+  return {
+    cityName: settings ? settings.cityName : '',
+    latitude: settings ? settings.latitude : null,
+    longitude: settings ? settings.longitude : null,
+    preview: weatherPreviewMode || '',
+    hasWeather: Boolean(wx?.current),
+    temp: wx?.current?.t ?? null,
+    aqi: wx?.aqi?.usAqi ?? null,
+    aqiSource: wx?.aqi?.source || null,
+    fetchedAt: wx?.fetchedAt || null,
+    ageMinutes: wx?.fetchedAt ? Math.round((Date.now() - wx.fetchedAt) / 60000) : null,
+    refreshMinutes: settings ? (settings.refreshMinutes || 15) : 0,
+    inFlight: Boolean(st && st.inFlight),
+    failures: Number(st && st.errorCount) || 0,
+    nextDelayMs: Number(st && st.nextDelayMs) || 0,
+    providers: ['api.open-meteo.com', 'air-quality-api.open-meteo.com', 'air.tehran.ir'],
+  };
+}
+
+/** Keeps the widget's Azan animation running for 5 minutes after a developer-mode test. */
+function setAzanPreview(on, key = '') {
+  clearTimeout(azanPreviewTimer);
+  azanPreviewTimer = null;
+  azanPreviewUntil = on ? Date.now() + LOGIC.AZAN_SEQ.haloMs : 0;
+  if (on && Object.prototype.hasOwnProperty.call(AZAN_LABELS, String(key))) azanPreviewKey = String(key);
+  if (!on) azanPreviewKey = '';
+  if (on) {
+    azanPreviewTimer = setTimeout(() => {
+      azanPreviewTimer = null;
+      azanPreviewUntil = 0;
+      azanPreviewKey = '';
+      pushState();
+    }, LOGIC.AZAN_SEQ.haloMs);
+  }
+  pushState();
+}
+
+function stopAzanPreview() {
+  clearTimeout(azanSeqTimer1);
+  clearTimeout(azanSeqTimer2);
+  clearTimeout(azanSeqTimer3);
+  azanSeqTimer1 = null;
+  azanSeqTimer2 = null;
+  azanSeqTimer3 = null;
+  destroyPulseWindows();
+  if (mainWin && !mainWin.isDestroyed()) {
+    try { mainWin.webContents.executeJavaScript("delete document.documentElement.dataset.azanVanish").catch(() => {}); } catch (e) {}
+  }
+  if (azanElevated) endAzanElevation();
+  setWorkEndPulse(false);
+  setAzanPreview(false);
+  azanLog('dev: azan test stopped');
+}
+
+/** Green work-end look: on for haloMs (the same 5-minute window the Azan animation uses). */
+function setWorkEndPulse(on) {
+  clearTimeout(workEndPulseTimer);
+  workEndPulseTimer = null;
+  workEndPulseUntil = on ? Date.now() + LOGIC.AZAN_SEQ.haloMs : 0;
+  if (on) {
+    workEndPulseTimer = setTimeout(() => {
+      workEndPulseTimer = null;
+      workEndPulseUntil = 0;
+      pushState();
+    }, LOGIC.AZAN_SEQ.haloMs);
+  }
+  pushState();
+}
+
+/** Normal working day for the configured weekend mode and official-holiday calendar. */
+function isWorkingDay(clock) {
+  try {
+    if (LOGIC.isWeekend(clock.dow, settings.weekendMode || 'thufri')) return false;
+    const info = calendar.getDateInfo(clock.date, clock.date, settings.weekendMode || 'thufri');
+    return !(info && info.isOfficialHoliday);
+  } catch {
+    return false;
+  }
+}
+
+/** The work-end reminder reuses the Azan sequence verbatim, with the green theme. */
+function playWorkEndSequence(endMin) {
+  azanLog(`work-end sequence start @ ${formatHmFa(endMin)}`);
+  // Drop any running Azan preview first: its key would otherwise win in the renderer and the
+  // widget would show "اذان …" in the prayer colour instead of the green work-end look.
+  setAzanPreview(false);
+  // Glow first, so the widget is already green during its own 5-second elevated phase.
+  setWorkEndPulse(true);
+  playAzanMomentSequence('workend', WORK_END_LABEL, endMin, {
+    color: WORK_END_COLOR,
+    toastTitle: WORK_END_LABEL,
+    toastBody: `۵ دقیقه تا پایان ساعت کاری · ساعت ${formatHmFa(endMin)}`,
+  });
+}
+
+/**
+ * Fires at workEnd - 5 minutes, once per day and only on working days. The widget stays green
+ * for the next 5 minutes, exactly like the Azan window after a real Azan.
+ */
+function checkWorkEndPulse(now = new Date()) {
+  if (!settings || settings.showWorkCounter === false) return;
+  const clock = getCityClock(now);
+  const { start, end } = workTimesFor(clock);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return;
+  const triggerMin = end - 5;
+  if (triggerMin < 0 || triggerMin <= start) return;
+  if (clock.min !== triggerMin) return;
+  if (!isWorkingDay(clock)) return;
+  // Never stamp the green pulse over a real Azan that is still in its 5-minute window.
+  if (LOGIC.azanState(clock.min, getCachedAzan(clock).todayTimes).active) return;
+  const key = `${clock.isoDate}_workend`;
+  if (key === lastWorkEndKey) return;
+  lastWorkEndKey = key;
+  const lateSec = clock.sec - triggerMin * 60;
+  if (lateSec > 60) {
+    azanLog(`work-end pulse skipped: ${lateSec}s late`);
+    return;
+  }
+  playWorkEndSequence(end);
+}
+
+async function syncGoogleServices() {
+  const clock = getCityClock(new Date());
+  let events = [];
+  let unreadCount = null;
+  let latestSubject = '';
+  let usedOAuthCalendar = false;
+  const summaryParts = [];
+
+  const oauthRaw = decryptSecret(settings.googleOAuthEnc);
+  if (oauthRaw) {
+    try {
+      const auth = JSON.parse(oauthRaw);
+      const res = await googleSync.fetchGoogleOAuthData(auth, new Date(), clock.timeZone);
+      if (res.auth) {
+        const enc = encryptSecret(JSON.stringify(res.auth));
+        if (enc) { settings.googleOAuthEnc = enc; saveSettings(); }
+      }
+      if (typeof res.unreadCount === 'number') {
+        unreadCount = res.unreadCount;
+        latestSubject = res.latestSubject || '';
+        summaryParts.push(`جیمیل: ${unreadCount} خوانده‌نشده`);
+      }
+      usedOAuthCalendar = true;
+      if (res.events?.length) {
+        events.push(...res.events);
+        summaryParts.push(`تقویم: ${res.events.length} رویداد`);
+      }
+    } catch (e) {
+      summaryParts.push(`خطای OAuth: ${e.message}`);
+    }
+  }
+
+  // Prefer official Google Calendar API when OAuth is connected
+  const icsUrl = decryptSecret(settings.googleIcsUrlEnc);
+  if (!usedOAuthCalendar && icsUrl) {
+    try {
+      const icsEvents = await googleSync.fetchCalendarIcsEvents(icsUrl, new Date(), clock.timeZone);
+      events.push(...icsEvents);
+      summaryParts.push(`تقویم ICS: ${icsEvents.length} رویداد`);
+    } catch (e) {
+      summaryParts.push(`خطای ICS: ${e.message}`);
+    }
+  }
+
+  const appPass = decryptSecret(settings.gmailAppPasswordEnc);
+  if (unreadCount === null && settings.gmailAddress && appPass) {
+    try {
+      const cnt = await googleSync.fetchGmailImapUnread(settings.gmailAddress, appPass);
+      if (typeof cnt === 'number') {
+        unreadCount = cnt;
+        summaryParts.push(`جیمیل IMAP: ${cnt} خوانده‌نشده`);
+      }
+    } catch (e) {
+      summaryParts.push(`خطای IMAP: ${e.message}`);
+    }
+  }
+
+  googleState = { events, unreadCount, latestSubject };
+  pushState();
+  return { summary: summaryParts.length ? summaryParts.join(' · ') : 'سرویس گوگل تنظیم نشده است.' };
+}
+
+async function syncOneDriveTodos() {
+  const combined = [];
+  const summaryParts = [];
+
+  const msRaw = decryptSecret(settings.msOAuthEnc);
+  if (msRaw) {
+    let auth = null;
+    try { auth = JSON.parse(msRaw); } catch {}
+
+    if (auth && settings.syncMsToDo !== false) {
+      try {
+        const res = await onedriveSync.fetchMicrosoftTodos(auth);
+        if (res.auth) {
+          auth = res.auth;
+          const enc = encryptSecret(JSON.stringify(auth));
+          if (enc) { settings.msOAuthEnc = enc; saveSettings(); }
+        }
+        if (res.todos?.length) combined.push(...res.todos);
+        summaryParts.push(`Microsoft To Do: ${res.todos?.length || 0} مورد`);
+      } catch (e) {
+        summaryParts.push(`خطای To Do: ${e.message}`);
+      }
+    }
+
+    if (auth && settings.syncOneDriveCloud !== false && settings.oneDriveCloudPath) {
+      try {
+        const res = await onedriveSync.fetchOneDriveCloudTodos(auth, settings.oneDriveCloudPath);
+        if (res.auth) {
+          auth = res.auth;
+          const enc = encryptSecret(JSON.stringify(auth));
+          if (enc) { settings.msOAuthEnc = enc; saveSettings(); }
+        }
+        if (res.todos?.length) combined.push(...res.todos);
+        summaryParts.push(res.exists
+          ? `OneDrive Cloud (${settings.oneDriveCloudPath}): ${res.todos?.length || 0} مورد`
+          : `فایل ${settings.oneDriveCloudPath} در کلاد OneDrive وجود ندارد`);
+      } catch (e) {
+        summaryParts.push(`خطای OneDrive Cloud: ${e.message}`);
+      }
+    }
+  }
+
+  if (settings.oneDriveLocalPath) {
+    const localItems = onedriveSync.readLocalOneDriveTodos(settings.oneDriveLocalPath);
+    if (localItems.length > 0) {
+      combined.push(...localItems);
+      summaryParts.push(`فایل لوکال: ${localItems.length} مورد`);
+    }
+  }
+
+  todosState = combined;
+  pushState();
+  return { summary: summaryParts.length ? summaryParts.join(' · ') : 'حساب مایکروسافت متصل نیست.' };
+}
+
+function watchLocalTodoFile() {
+  if (todoWatcher) { try { todoWatcher.close(); } catch {} todoWatcher = null; }
+  const target = settings.oneDriveLocalPath;
+  if (!target || !fs.existsSync(target)) return;
+  let debounce = null;
+  try {
+    todoWatcher = fs.watch(target, () => {
+      clearTimeout(debounce);
+      debounce = setTimeout(() => syncOneDriveTodos(), 250);
+    });
+  } catch {}
+}
+
+function scheduleWeatherInterval() {
+  if (weatherIntervalId) clearInterval(weatherIntervalId);
+  const mins = Math.max(1, Number(settings.refreshMinutes) || 5);
+  weatherIntervalId = setInterval(() => refreshWeather(), mins * 60 * 1000);
+}
+
+function applyZOrderMode(mode) {
+  settings.zOrderMode = mode;
+  saveSettings();
+  if (!mainWin || mainWin.isDestroyed() || azanElevated) return;
+  if (mode === 'topmost') {
+    winGlass.applyWidgetWindowFlags(mainWin, false);
+    mainWin.setAlwaysOnTop(true, 'floating');
+  } else {
+    mainWin.setAlwaysOnTop(false);
+    winGlass.sendToDesktopBottom(mainWin);
+  }
+}
+
+function recoverFromMinimizeOrHide() {
+  if (isQuitting || userHidden || !mainWin || mainWin.isDestroyed()) return;
+  clearTimeout(minimizeRecoverTimer);
+  minimizeRecoverTimer = setTimeout(() => {
+    if (isQuitting || userHidden || !mainWin || mainWin.isDestroyed()) return;
+    if (mainWin.isMinimized() || winGlass.isWindowMinimized(mainWin)) {
+      mainWin.restore();
+    }
+    if (!mainWin.isVisible()) {
+      mainWin.showInactive();
+    }
+    if (settings.zOrderMode !== 'topmost') {
+      winGlass.ensureDesktopZOrder(mainWin);
+    } else {
+      applyZOrderMode(settings.zOrderMode);
+    }
+  }, 30);
+}
+
+function createTrayIcon() {
+  const w = 32, h = 32;
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const rowStart = y * (w * 4 + 1);
+    raw[rowStart] = 0;
+    for (let x = 0; x < w; x++) {
+      const idx = rowStart + 1 + x * 4;
+      const inBox = x >= 2 && x <= 29 && y >= 2 && y <= 29;
+      if (!inBox) {
+        raw[idx] = raw[idx + 1] = raw[idx + 2] = raw[idx + 3] = 0;
+        continue;
+      }
+      const dx = x - 20, dy = y - 11;
+      const sun = dx * dx + dy * dy <= 20;
+      const cloud = ((x - 13) ** 2 / 49 + (y - 20) ** 2 / 16 <= 1) || ((x - 19) ** 2 / 25 + (y - 21) ** 2 / 12 <= 1);
+      if (cloud) {
+        raw[idx] = 244; raw[idx + 1] = 246; raw[idx + 2] = 250; raw[idx + 3] = 245;
+      } else if (sun) {
+        raw[idx] = 255; raw[idx + 1] = 217; raw[idx + 2] = 160; raw[idx + 3] = 255;
+      } else {
+        raw[idx] = 32; raw[idx + 1] = 44; raw[idx + 2] = 72; raw[idx + 3] = 255;
+      }
+    }
+  }
+  function crc32(buf) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < buf.length; i++) {
+      c ^= buf[i];
+      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xEDB88320 : 0);
+    }
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  function chunk(type, data) {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const t = Buffer.from(type, 'ascii');
+    const crcBuf = Buffer.alloc(4);
+    crcBuf.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+    return Buffer.concat([len, t, data, crcBuf]);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; ihdr[9] = 6;
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+  return nativeImage.createFromBuffer(png);
+}
+
+function getMenuItems() {
+  return [
+    { id: 'settings', label: 'تنظیمات', icon: 'settings' },
+    { id: 'refresh', label: 'بروزرسانی اطلاعات', icon: 'refresh' },
+    { id: 'autostart', label: 'اجرای خودکار با ویندوز', type: 'checkbox', checked: Boolean(settings.startWithWindows) },
+    { type: 'separator' },
+    { id: 'quit', label: 'خروج', icon: 'quit', danger: true },
+  ];
+}
+
+function closeMenuWindow() {
+  if (menuWin && !menuWin.isDestroyed()) menuWin.hide();
+}
+
+async function showCustomMenu() {
+  clearTimeout(menuBlurTimer);
+  const cursor = screen.getCursorScreenPoint();
+  const disp = screen.getDisplayNearestPoint(cursor);
+  const wa = disp.workArea;
+  const menuW = 220;
+  const menuH = 180;
+  const x = Math.max(wa.x + 6, Math.min(wa.x + wa.width - menuW - 6, cursor.x - menuW + 16));
+  const y = Math.max(wa.y + 6, Math.min(wa.y + wa.height - menuH - 6, cursor.y > wa.y + wa.height / 2 ? cursor.y - menuH - 6 : cursor.y + 6));
+
+  if (!menuWin || menuWin.isDestroyed()) {
+    menuWin = new BrowserWindow({
+      width: menuW,
+      height: menuH,
+      x,
+      y,
+      useContentSize: true,
+      transparent: false,
+      frame: false,
+      hasShadow: false,
+      resizable: true,
+      maximizable: false,
+      minimizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      icon: APP_ICON_PNG,
+      show: false,
+      backgroundColor: '#00000000',
+      backgroundMaterial: 'acrylic',
+      webPreferences: {
+        preload: path.join(__dirname, 'menu-preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    menuWin.on('blur', () => {
+      clearTimeout(menuBlurTimer);
+      menuBlurTimer = setTimeout(() => closeMenuWindow(), 120);
+    });
+    menuWin.on('closed', () => { menuWin = null; });
+    await menuWin.loadFile(path.join(__dirname, 'src', 'menu.html'));
+  }
+
+  const waitForMenuHeight = () => new Promise(resolve => {
+    let settled = false;
+    const onH = (ev, h) => {
+      if (settled || !menuWin || menuWin.isDestroyed() || ev.sender !== menuWin.webContents) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(Number(h) || 0);
+    };
+    const timer = setTimeout(async () => {
+      if (settled) return;
+      settled = true;
+      ipcMain.removeListener('menu:height', onH);
+      // The menu can be gone by now; optional chaining plus a try block keeps the timeout from
+      // rejecting with "undefined.catch" and leaving an unhandled promise.
+      let fallbackH = 0;
+      try {
+        fallbackH = await menuWin?.webContents?.executeJavaScript("Math.ceil(Math.max(document.getElementById('menu')?.scrollHeight || 0, document.getElementById('menu')?.getBoundingClientRect().height || 0)) + 2");
+      } catch {}
+      resolve(Number(fallbackH) || menuH);
+    }, 250);
+    ipcMain.once('menu:height', onH);
+  });
+
+  const accent = getWindowsAccentInfo();
+  const heightPromise = waitForMenuHeight();
+  menuWin.webContents.send('menu:init', { items: getMenuItems(), accent });
+  const measuredH = await heightPromise;
+  const contentH = Math.max(120, measuredH || menuH);
+  const finalY = Math.max(wa.y + 6, Math.min(wa.y + wa.height - contentH - 6, cursor.y > wa.y + wa.height / 2 ? cursor.y - contentH - 6 : cursor.y + 6));
+  menuWin.setBounds({ x: Math.round(x), y: Math.round(finalY), width: menuW, height: contentH });
+  winGlass.applyNativeGlass(menuWin, { mode: 'acrylic', cornerMode: 'round', accentBgr: accent.accentBgr, useSystemMaterial: true });
+  menuWin.show();
+  menuWin.focus();
+}
+
+function handleMenuAction(id) {
+  clearTimeout(menuBlurTimer);
+  closeMenuWindow();
+  if (id === 'toggle') toggleVisibility();
+  else if (id === 'settings') openSettingsWindow();
+  else if (id === 'refresh') { refreshWeather(); syncGoogleServices(); syncOneDriveTodos(); }
+  else if (id === 'z-desktop') applyZOrderMode('desktop');
+  else if (id === 'z-topmost') applyZOrderMode('topmost');
+  else if (id === 'lock') {
+    settings.lockPosition = !settings.lockPosition;
+    saveSettings();
+    if (settings.lockPosition) reanchorWindow();
+  } else if (id === 'autostart') {
+    settings.startWithWindows = !settings.startWithWindows;
+    applyLoginItem(settings.startWithWindows);
+    saveSettings();
+  } else if (id === 'reset-pos') resetPosition();
+  else if (id === 'quit') { isQuitting = true; app.quit(); }
+}
+
+function resetPosition() {
+  settings.lockPosition = true;
+  saveSettings();
+  reanchorWindow();
+}
+
+function toggleVisibility() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  if (mainWin.isVisible() && !userHidden) {
+    userHidden = true;
+    mainWin.hide();
+    mainWin.webContents.send('widget:paused', true);
+  } else {
+    userHidden = false;
+    mainWin.showInactive();
+    winGlass.applyWidgetWindowFlags(mainWin);
+    applyZOrderMode(settings.zOrderMode);
+    applyWindowGlass();
+    mainWin.webContents.send('widget:paused', false);
+    pushState();
+  }
+}
+
+function openSettingsWindow() {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    if (settingsWin.isMinimized()) settingsWin.restore();
+    settingsWin.show();
+    settingsWin.moveTop();
+    settingsWin.focus();
+    return;
+  }
+  let shown = false;
+  settingsWin = new BrowserWindow({
+    width: 720,
+    height: 560,
+    useContentSize: true,
+    transparent: false,
+    frame: false,
+    hasShadow: false,
+    resizable: false,
+    skipTaskbar: false,
+    alwaysOnTop: true,
+    icon: APP_ICON_PNG,
+    show: false,
+    backgroundColor: '#00000000',
+    backgroundMaterial: 'acrylic',
+    webPreferences: {
+      preload: path.join(__dirname, 'settings-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  const revealSettings = () => {
+    if (shown || !settingsWin || settingsWin.isDestroyed()) return;
+    shown = true;
+    const accent = getWindowsAccentInfo();
+    winGlass.applyNativeGlass(settingsWin, { mode: 'acrylic', cornerMode: 'round', tone: 'neutral', accentBgr: accent.accentBgr, useSystemMaterial: true });
+    settingsWin.show();
+    settingsWin.moveTop();
+    settingsWin.focus();
+  };
+  settingsWin.loadFile(path.join(__dirname, 'src', 'settings.html'));
+  settingsWin.once('ready-to-show', revealSettings);
+  setTimeout(revealSettings, 400);
+  settingsWin.on('closed', () => { settingsWin = null; });
+}
+
+async function createMainWindow() {
+  const pad = getShadowPad();
+  const disp = getTargetDisplay();
+  const initialCardW = Math.max(220, Math.min(460, Number(settings.widgetWidth) || 256));
+  const initialCardH = lastCardHeight || 210;
+  const target = LOGIC.anchorTopRight(disp.workArea, initialCardW, initialCardH, CORNER_MARGIN);
+  lastCardWidth = target.width;
+  lastCardHeight = target.height;
+
+  const win = new BrowserWindow({
+    width: target.width + pad * 2,
+    height: target.height + pad * 2,
+    x: target.x - pad,
+    y: target.y - pad,
+    useContentSize: true,
+    transparent: true,
+    frame: false,
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    focusable: true,
+    icon: APP_ICON_PNG,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  mainWin = win;
+
+  win.loadFile(path.join(__dirname, 'src', 'widget.html'));
+
+  win.once('ready-to-show', async () => {
+    if (mainWin !== win || win.isDestroyed()) return;
+    winGlass.applyWidgetWindowFlags(win, settings.zOrderMode !== 'topmost');
+    reanchorWindow(lastCardWidth, lastCardHeight);
+    pushState();
+    applyWindowGlass();
+    applyZOrderMode(settings.zOrderMode);
+    win.showInactive();
+    refreshWeather();
+    syncGoogleServices();
+    syncOneDriveTodos();
+    watchLocalTodoFile();
+  });
+
+  win.on('minimize', () => recoverFromMinimizeOrHide());
+  win.on('hide', () => recoverFromMinimizeOrHide());
+
+  win.on('close', e => {
+    if (!isQuitting && mainWin === win) {
+      e.preventDefault();
+      userHidden = true;
+      win.hide();
+      win.webContents.send('widget:paused', true);
+    }
+  });
+
+  win.on('focus', () => {
+    if (mainWin === win && settings.zOrderMode !== 'topmost' && !azanElevated) {
+      winGlass.sendToDesktopBottom(win);
+    }
+  });
+
+  win.on('blur', () => {
+    if (mainWin === win && settings.zOrderMode !== 'topmost' && !azanElevated) {
+      winGlass.sendToDesktopBottom(win);
+    }
+  });
+
+  const onPosSettled = () => {
+    if (mainWin !== win || win.isDestroyed()) return;
+    if (settings.glassBlur) {
+      const wb = getWallpaperBackdrop(win.getBounds());
+      if (wb.metrics) win.webContents.send('widget:wall-pos', wb.metrics);
+    }
+    clearTimeout(dragRestoreTimer);
+    dragRestoreTimer = setTimeout(() => {
+      if (mainWin !== win || win.isDestroyed()) return;
+      if (settings.zOrderMode !== 'topmost' && !azanElevated) winGlass.sendToDesktopBottom(win);
+      const [px, py] = win.getPosition();
+      settings.x = px;
+      settings.y = py;
+      saveSettings();
+    }, 150);
+  };
+  win.on('move', onPosSettled);
+  win.on('moved', onPosSettled);
+}
+
+async function recreateMainWindow() {
+  const oldWin = mainWin;
+  await createMainWindow();
+  if (oldWin && !oldWin.isDestroyed()) {
+    oldWin.destroy();
+  }
+}
+
+function formatHmFa(mins) {
+  const m = ((mins % 1440) + 1440) % 1440;
+  const h = String(Math.floor(m / 60)).padStart(2, '0');
+  const mn = String(m % 60).padStart(2, '0');
+  return calendar.toPersianDigits(`${h}:${mn}`);
+}
+
+/**
+ * Registers (or removes) the app in Windows' startup list with the same identity Windows shows in
+ * Task Manager: the packaged exe, or — while developing — electron.exe pointed at this folder.
+ */
+function applyLoginItem(openAtLogin) {
+  const options = { openAtLogin, path: process.execPath };
+  if (!app.isPackaged) options.args = [app.getAppPath()];
+  app.setLoginItemSettings(options);
+}
+
+/**
+ * Windows takes a toast's app name from the Start Menu shortcut whose AppUserModelID matches, so
+ * without one every notification is headed "Electron". Creating the shortcut once is enough for
+ * Windows to use APP_DISPLAY_NAME from then on.
+ */
+function ensureStartMenuShortcut() {
+  if (process.platform !== 'win32') return;
+  try {
+    const dir = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+    const lnk = path.join(dir, `${APP_DISPLAY_NAME}.lnk`);
+    fs.mkdirSync(dir, { recursive: true });
+    // Rewritten on every launch: Windows caches the toast header name and icon per
+    // AppUserModelId from this shortcut, and a stale one kept showing "Electron".
+    shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', {
+      // A packaged build launches itself; only a dev Electron needs the app folder as an argument,
+      // otherwise Windows lists this shortcut as "Electron" with the Electron icon.
+      target: process.execPath,
+      args: app.isPackaged ? '' : `"${app.getAppPath()}"`,
+      cwd: app.isPackaged ? path.dirname(process.execPath) : app.getAppPath(),
+      description: APP_DISPLAY_NAME,
+      icon: fs.existsSync(APP_ICON_ICO) ? APP_ICON_ICO : process.execPath,
+      iconIndex: 0,
+      appUserModelId: APP_USER_MODEL_ID,
+    });
+  } catch {}
+}
+
+/**
+ * Appends a line to <userData>/logs/azan.log. The Azan sequence runs in a hidden app, so without
+ * this a missed pulse leaves no trace at all. Never throws.
+ */
+function azanLog(message) {
+  try {
+    const dir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'azan.log'), `${new Date().toISOString()} ${message}\n`, 'utf8');
+  } catch {}
+}
+
+function showDesktopToast(title, body) {
+  let shownBalloon = false;
+  if (process.platform === 'win32' && tray && !tray.isDestroyed()) {
+    try {
+      tray.displayBalloon({ iconType: 'info', title, content: body, noSound: false });
+      shownBalloon = true;
+    } catch {}
+  }
+  if (!shownBalloon && Notification.isSupported()) {
+    try { new Notification({ title, body }).show(); } catch {}
+  }
+}
+
+function destroyPulseWindows() {
+  for (const pw of pulseWins) {
+    if (pw && !pw.isDestroyed()) pw.destroy();
+  }
+  pulseWins = [];
+}
+
+/**
+ * Spawns click-through full-screen Azan pulse overlays across every monitor for pulseMs.
+ * Note: works cleanly on windowed & borderless fullscreen apps; exclusive D3D fullscreen may stay above.
+ */
+function spawnFullscreenPulseOverlays(azanKey, colorOverride = '') {
+  destroyPulseWindows();
+  if (!settings.azanScreenPulse) {
+    azanLog('pulse skipped: azanScreenPulse is off');
+    return;
+  }
+
+  // The pulse clock must start when an overlay is actually on screen; local file
+  // loads can take a few hundred ms, which used to eat most of the animation.
+  let teardownArmed = false;
+  const armPulseTeardown = () => {
+    if (teardownArmed) return;
+    teardownArmed = true;
+    clearTimeout(azanSeqTimer2);
+    azanSeqTimer2 = setTimeout(() => destroyPulseWindows(), LOGIC.AZAN_SEQ.pulseMs);
+  };
+
+  const color = colorOverride || azanColorFor(azanKey);
+  const widgetDisplay = mainWin && !mainWin.isDestroyed() ? screen.getDisplayMatching(mainWin.getBounds()) : getTargetDisplay();
+  const displays = screen.getAllDisplays();
+
+  for (const disp of displays) {
+    const db = disp.bounds;
+    const wa = disp.workArea;
+    let originX = (wa.x - db.x) + wa.width - 140;
+    let originY = (wa.y - db.y) + 70;
+    if (disp.id === widgetDisplay.id && mainWin && !mainWin.isDestroyed()) {
+      const mb = mainWin.getBounds();
+      const pad = getShadowPad();
+      originX = (mb.x + mb.width - pad - 110) - db.x;
+      originY = (mb.y + pad + 56) - db.y;
+    }
+
+    const pw = new BrowserWindow({
+      x: db.x,
+      y: db.y,
+      width: db.width,
+      height: db.height,
+      frame: false,
+      transparent: true,
+      focusable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      resizable: false,
+      show: false,
+      backgroundColor: '#00000000',
+      webPreferences: {
+        preload: path.join(__dirname, 'pulse-preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    pw.setAlwaysOnTop(true, 'screen-saver');
+    pw.setIgnoreMouseEvents(true);
+
+    let revealed = false;
+    const reveal = () => {
+      if (revealed || pw.isDestroyed()) return;
+      revealed = true;
+      pw.webContents.send('pulse:init', { color, originX, originY });
+      pw.showInactive();
+      pw.moveTop();
+      armPulseTeardown();
+      setTimeout(() => {
+        try { azanLog(`overlay shown: visible=${pw.isVisible()} onTop=${pw.isAlwaysOnTop()}`); } catch {}
+      }, 60);
+    };
+    pw.once('ready-to-show', reveal);
+    pw.webContents.once('did-finish-load', reveal);
+    setTimeout(reveal, 300);
+
+    // Colour + origin ride in the URL: the overlay can be revealed before its script has
+    // registered the pulse:init listener, which used to leave every pulse orange and
+    // anchored at the CSS default corner instead of the requested one.
+    pw.loadFile(path.join(__dirname, 'src', 'azan-pulse.html'), {
+      query: {
+        color,
+        ox: String(Math.round(originX)),
+        oy: String(Math.round(originY)),
+      },
+    }).catch(error => azanLog('overlay load failed :: ' + ((error && error.message) || error)));
+    pulseWins.push(pw);
+  }
+
+  // Never leave invisible topmost overlays around if no overlay manages to reveal.
+  setTimeout(armPulseTeardown, 500);
+}
+
+/**
+ * Lifts the widget into the topmost band for the widget phase of the Azan sequence.
+ * In the default desktop mode the widget is parented to the Explorer desktop shell, and
+ * an owned window cannot be raised above unrelated apps, so it has to be detached first.
+ */
+function elevateWidgetForAzan() {
+  if (!mainWin || mainWin.isDestroyed() || userHidden) return;
+  if (mainWin.isMinimized() || winGlass.isWindowMinimized(mainWin)) mainWin.restore();
+  winGlass.applyWidgetWindowFlags(mainWin, false);
+  mainWin.showInactive();
+  mainWin.setAlwaysOnTop(true, 'screen-saver');
+  mainWin.moveTop();
+  clearTimeout(azanRaiseTimer);
+  azanRaiseTimer = setTimeout(() => {
+    if (!azanElevated || !mainWin || mainWin.isDestroyed()) return;
+    mainWin.setAlwaysOnTop(true, 'screen-saver');
+    mainWin.moveTop();
+  }, 200);
+}
+
+/**
+ * Drops the widget out of the topmost band: it returns to its configured z-order while its
+ * Azan animation keeps running for the whole 5-minute Azan window.
+ */
+function endAzanElevation() {
+  azanElevated = false;
+  clearTimeout(azanRaiseTimer);
+  azanRaiseTimer = null;
+  if (!mainWin || mainWin.isDestroyed()) return;
+  if (settings.zOrderMode === 'topmost') {
+    winGlass.applyWidgetWindowFlags(mainWin, false);
+    mainWin.setAlwaysOnTop(true, 'floating');
+  } else {
+    mainWin.setAlwaysOnTop(false);
+    winGlass.sendToDesktopBottom(mainWin);
+  }
+}
+
+/**
+ * Triggers the Azan sequence at t0:
+ *  0..5s:      desktop toast + widget itself plays its Azan animation above all windows
+ *  5s..8.6s:   multi-monitor fullscreen ring & edge pulse; the widget stays above all windows
+ *              until the pulse is over instead of dropping at 5s
+ *  after:      widget returns to its configured z-order while its Azan animation runs for the
+ *              5-minute Azan window
+ */
+function playAzanMomentSequence(azanKey, azanLabel, targetMin, opts = {}) {
+  const color = opts.color || azanColorFor(azanKey);
+  azanLog(`sequence start: ${azanKey} @ ${formatHmFa(targetMin)} (widget ${LOGIC.AZAN_SEQ.widgetMs}ms + pulse ${LOGIC.AZAN_SEQ.pulseMs}ms)`);
+  if (settings.notifyAzanEnabled) {
+    try {
+      showDesktopToast(
+        opts.toastTitle || `اذان ${azanLabel}`,
+        opts.toastBody || `وقت نماز است · ساعت ${formatHmFa(targetMin)}`
+      );
+    } catch (error) { azanLog('toast failed :: ' + ((error && error.message) || error)); }
+  }
+
+  clearTimeout(azanSeqTimer1);
+  clearTimeout(azanSeqTimer2);
+  clearTimeout(azanSeqTimer3);
+  azanSeqTimer1 = null;
+  azanSeqTimer2 = null;
+  azanSeqTimer3 = null;
+  destroyPulseWindows();
+
+  // The overlay is the part that is visible above other apps, so its timer is armed before the
+  // widget is raised: a failure while elevating the widget must never cancel the pulse.
+  azanElevated = true;
+  azanSeqTimer1 = setTimeout(() => {
+    azanSeqTimer1 = null;
+    try { spawnFullscreenPulseOverlays(azanKey, color); } catch (error) {
+      azanLog('pulse failed :: ' + ((error && error.stack) || error));
+    }
+    // The widget stays on top while the pulse runs and only drops back to its layer afterwards.
+    // A real vanish animation runs first (CSS-driven, in the widget renderer), then the widget
+    // returns to its configured z-order. See src/widget.css "widget vanish" section.
+    const holdMs = settings.azanScreenPulse ? LOGIC.AZAN_SEQ.pulseMs + 400 : 0;
+    azanSeqTimer3 = setTimeout(async () => {
+      azanSeqTimer3 = null;
+      azanLog('pulse window ended: widget vanish animation');
+      try {
+        if (mainWin && !mainWin.isDestroyed()) {
+          const outScript = `(async () => {
+            const root = document.documentElement;
+            const card = document.getElementById('w');
+            if (!card) return 'no-card';
+            try { root.classList.toggle('rm', matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
+            const r = card.getBoundingClientRect();
+            const b = document.body.getBoundingClientRect();
+            root.style.setProperty('--vx-l', (r.left - b.left) + 'px');
+            root.style.setProperty('--vx-t', (r.top - b.top) + 'px');
+            root.style.setProperty('--vx-w', r.width + 'px');
+            root.style.setProperty('--vx-h', r.height + 'px');
+            const az = getComputedStyle(card).getPropertyValue('--az').trim();
+            root.style.setProperty('--vx-c', az || '#fff1c2');
+            root.dataset.azanVanish = 'out';
+            return new Promise(resolve => {
+              let done = false;
+              const onEnd = (e) => { if (e.target === card && String(e.animationName).startsWith('azan-vanish')) { if (done) return; done = true; card.removeEventListener('animationend', onEnd); resolve('out-ended'); } };
+              card.addEventListener('animationend', onEnd);
+              setTimeout(() => { if (!done) { done = true; card.removeEventListener('animationend', onEnd); resolve('timeout'); } }, 3300);
+            });
+          })()`;
+          await mainWin.webContents.executeJavaScript(outScript);
+          // The 'in' entrance animation was unreliable in Electron; drop it. Just clear the
+          // vanish attribute so the widget returns to its normal opacity/transform.
+          try { await mainWin.webContents.executeJavaScript(`(function(){try{delete document.documentElement.dataset.azanVanish;}catch(e){}return 'cleared';})()`); } catch (e) { azanLog('clear vanish attr failed :: ' + ((e && e.message) || e)); }
+          try { endAzanElevation(); } catch (e) { azanLog('end elevation failed :: ' + ((e && e.message) || e)); }
+        }
+      } catch (error) { azanLog('vanish animation failed :: ' + ((error && error.message) || error)); }
+      azanLog('widget back to its normal layer');
+      try { endAzanElevation(); } catch (error) { azanLog('end elevation failed :: ' + ((error && error.message) || error)); }
+    }, holdMs);
+  }, LOGIC.AZAN_SEQ.widgetMs);
+
+  try { elevateWidgetForAzan(); } catch (error) { azanLog('elevate failed :: ' + ((error && error.stack) || error)); }
+  try { pushState(); } catch (error) { azanLog('state push failed :: ' + ((error && error.message) || error)); }
+}
+
+/**
+ * Checks Azan & 10-minute pre-Azan using cached Azan times (does NOT call buildStatePayload).
+ */
+function checkAzanNotifications(now = new Date()) {
+  if (!settings || settings.sectionsEnabled?.azan === false) return;
+  const clock = getCityClock(now);
+  const az = getCachedAzan(clock);
+  const m = clock.min;
+  const sec = clock.sec;
+  const times = az.todayTimes;
+
+  const st = LOGIC.azanState(m, times);
+  if (st.active) {
+    const match = times.find(a => a[0] === st.key);
+    const ak = `${st.key}_${clock.isoDate}`;
+    if (match && ak !== lastAzanNotifiedKey) {
+      lastAzanNotifiedKey = ak;
+      // Do not trigger if app booted or woke up >60 seconds after t0
+      const lateSec = sec - match[2] * 60;
+      if (lateSec <= 60) {
+        // A real Azan always takes over a running developer preview or green work-end glow.
+        if (azanPreviewUntil) setAzanPreview(false);
+        if (workEndPulseUntil) setWorkEndPulse(false);
+        playAzanMomentSequence(st.key, st.label, match[2]);
+      } else {
+        azanLog(`sequence skipped: ${st.key} was ${lateSec}s ago (app started/woke too late)`);
+      }
+    }
+    return;
+  }
+
+  const nextMatch = times.find(a => a[0] === st.key);
+  const targetMin = nextMatch
+    ? (nextMatch[2] > m ? nextMatch[2] : az.tomorrowSobh + 1440)
+    : az.tomorrowSobh + 1440;
+  const rem = LOGIC.remainMin(targetMin, sec);
+
+  if (rem > 0 && rem <= LOGIC.AZAN_SEQ.preMin && settings.notifyBeforeAzan) {
+    const nk = `${st.key}_${clock.isoDate}`;
+    if (nk !== lastPreAzanNotifiedKey) {
+      // Mark it only when the reminder is actually on: with the switch off the window used to be
+      // consumed silently, so enabling it inside the last 10 minutes showed nothing.
+      lastPreAzanNotifiedKey = nk;
+      showDesktopToast(`${LOGIC.fa(rem)} دقیقه تا اذان ${st.label}`, `ساعت ${formatHmFa(targetMin)}`);
+    }
+  }
+}
+
+function scheduleMinuteAlignedScheduler() {
+  if (minuteAlignTimer) clearTimeout(minuteAlignTimer);
+  const now = new Date();
+  const msUntilNextMinute = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 40;
+  minuteAlignTimer = setTimeout(() => {
+    // One throwing tick used to stop the chain for the rest of the session, which silently
+    // disabled every later Azan/pulse. The next minute is always scheduled in `finally`.
+    try {
+      const tickNow = new Date();
+      const clock = getCityClock(tickNow);
+      checkAzanNotifications(tickNow);
+      checkWorkEndPulse(tickNow);
+      pushState();
+      if (lastCityIsoDate && clock.isoDate !== lastCityIsoDate) {
+        lastCityIsoDate = clock.isoDate;
+        refreshWeather();
+      }
+    } catch (error) {
+      azanLog('minute tick failed :: ' + ((error && error.stack) || error));
+    } finally {
+      scheduleMinuteAlignedScheduler();
+    }
+  }, Math.max(500, msUntilNextMinute));
+}
+
+/**
+ * Validates that IPC originates strictly from local bundled HTML pages.
+ */
+function isTrustedSender(event, allowedBasenames = null) {
+  try {
+    const url = event?.senderFrame?.url || event?.sender?.getURL() || '';
+    if (!url.startsWith('file://')) return false;
+    const base = path.basename(new URL(url).pathname).toLowerCase();
+    if (allowedBasenames && !allowedBasenames.includes(base)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+app.whenReady().then(async () => {
+  ensureStartMenuShortcut();
+  settings = loadSettings();
+  calendar.setHolidayOverrideDir(app.getPath('userData'));
+  cachedWeather = loadWeatherCache();
+  initWeatherRefresher();
+
+  await createMainWindow();
+
+  tray = new Tray(createTrayIcon());
+  tray.setToolTip(APP_DISPLAY_NAME);
+  tray.on('click', () => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    userHidden = false;
+    if (!mainWin.isVisible()) mainWin.showInactive();
+    winGlass.applyWidgetWindowFlags(mainWin);
+    applyWindowGlass();
+    mainWin.webContents.send('widget:paused', false);
+    if (settings.zOrderMode !== 'topmost') winGlass.sendToDesktopBottom(mainWin);
+  });
+  tray.on('double-click', () => openSettingsWindow());
+  tray.on('right-click', () => showCustomMenu());
+
+  const notifyAccentIfChanged = () => {
+    lastWallSampleKey = '';
+    cachedWallBackdrop = null;
+    lastSentWallKey = '';
+    const info = getWindowsAccentInfo();
+    applyWindowGlass();
+    pushState();
+    if (settingsWin && !settingsWin.isDestroyed()) {
+      settingsWin.webContents.send('settings:accent', info);
+    }
+  };
+  try {
+    systemPreferences.on('accent-color-changed', notifyAccentIfChanged);
+  } catch {}
+  try {
+    const themesDir = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Themes');
+    if (fs.existsSync(themesDir)) {
+      let wallDebounce = null;
+      fs.watch(themesDir, () => {
+        clearTimeout(wallDebounce);
+        wallDebounce = setTimeout(notifyAccentIfChanged, 300);
+      });
+    }
+  } catch {}
+
+  checkAzanNotifications(new Date());
+  checkWorkEndPulse(new Date());
+  scheduleMinuteAlignedScheduler();
+
+  // PGW_AZAN_PREVIEW=1 (see Test-Azan.vbs) plays the real sequence once, shortly after launch, so
+  // the widget raise + fullscreen pulse can be checked without waiting for an actual Azan time.
+  if (process.env.PGW_AZAN_PREVIEW === '1') {
+    setTimeout(() => {
+      try {
+        // Same rule as the settings test button: preview the next real Azan, with its own
+        // label, colour and time, on both the widget and the full-screen pulse.
+        const clock = getCityClock(new Date());
+        const az = getCachedAzan(clock);
+        const nextKey = LOGIC.azanState(clock.min, az.todayTimes).key;
+        const key = Object.prototype.hasOwnProperty.call(AZAN_LABELS, nextKey) ? nextKey : 'zuhr';
+        const t = az.todayTimes.find(a => a[0] === key);
+        playAzanMomentSequence(key, AZAN_LABELS[key], t ? t[2] : clock.min);
+        setAzanPreview(true, key);
+      } catch (error) { azanLog('preview failed :: ' + ((error && error.stack) || error)); }
+    }, 1500);
+  }
+  scheduleWeatherInterval();
+
+  if (settings.autoUpdate !== false) {
+    setTimeout(() => { runAutoUpdateCheck({ manual: false }); }, 3500);
+  }
+
+  // Lightweight 250ms Show Desktop Z-order guard + fullscreen notification check
+  setInterval(() => {
+    if (!isQuitting && !userHidden && mainWin && !mainWin.isDestroyed()) {
+      const minimized = winGlass.isWindowMinimized(mainWin) || !mainWin.isVisible();
+      if (minimized) {
+        // Debounced 250ms so Show Desktop / Win+D cannot trigger a restore storm.
+        const now = Date.now();
+        if (now - lastRecoveryAt >= 250) {
+          lastRecoveryAt = now;
+          recoverFromMinimizeOrHide();
+        }
+      } else if (settings.zOrderMode !== 'topmost' && !azanElevated) {
+        winGlass.ensureDesktopZOrder(mainWin);
+      }
+      const fsBusy = winGlass.isUserInFullscreenApp();
+      if (fsBusy !== lastFullscreenBusy) {
+        lastFullscreenBusy = fsBusy;
+        mainWin.webContents.send('widget:paused', fsBusy || userHidden);
+      }
+    }
+  }, 250);
+
+  setInterval(() => { syncGoogleServices(); syncOneDriveTodos(); }, 5 * 60 * 1000);
+
+  powerMonitor.on('resume', async () => {
+    applyWindowGlass();
+    reanchorWindow();
+    scheduleMinuteAlignedScheduler();
+    checkAzanNotifications(new Date());
+    checkWorkEndPulse(new Date());
+    pushState();
+    refreshWeather();
+    syncGoogleServices();
+    syncOneDriveTodos();
+  });
+  powerMonitor.on('unlock-screen', async () => {
+    applyWindowGlass();
+    reanchorWindow();
+    scheduleMinuteAlignedScheduler();
+    checkAzanNotifications(new Date());
+    checkWorkEndPulse(new Date());
+    pushState();
+    refreshWeather();
+    syncGoogleServices();
+    syncOneDriveTodos();
+  });
+
+  const onDisplayChange = () => {
+    reanchorWindow();
+    pushState();
+  };
+  screen.on('display-metrics-changed', onDisplayChange);
+  screen.on('display-added', onDisplayChange);
+  screen.on('display-removed', onDisplayChange);
+});
+
+app.on('second-instance', () => {
+  if (mainWin && !mainWin.isDestroyed()) {
+    userHidden = false;
+    if (!mainWin.isVisible()) mainWin.showInactive();
+    winGlass.applyWidgetWindowFlags(mainWin);
+    applyWindowGlass();
+    reanchorWindow();
+    mainWin.webContents.send('widget:paused', false);
+  }
+});
+
+// Widget IPC
+ipcMain.on('widget:resize', (e, dims) => {
+  if (!isTrustedSender(e, ['widget.html'])) return;
+  if (!mainWin || mainWin.isDestroyed()) return;
+  const w = Number(dims?.width ?? settings.widgetWidth ?? 256);
+  const h = Number(dims?.height ?? lastCardHeight);
+  if (!Number.isFinite(w) || !Number.isFinite(h)) return;
+  // While a slider is being dragged the window follows the card, but the corner anchor is only
+  // re-applied once the drag settles (settings:update performs the exact pass on 'change').
+  if (previewActive) {
+    previewDims = { w, h };
+    clearTimeout(previewResizeTimer);
+    previewResizeTimer = setTimeout(() => {
+      previewActive = false;
+      if (previewDims) reanchorWindow(previewDims.w, previewDims.h);
+      previewDims = null;
+    }, 160);
+    return;
+  }
+  reanchorWindow(w, h);
+});
+
+ipcMain.on('widget:native-drag', e => {
+  if (!isTrustedSender(e, ['widget.html'])) return;
+  if (!mainWin || mainWin.isDestroyed() || settings.lockPosition !== false) return;
+  winGlass.beginNativeDrag(mainWin);
+});
+
+ipcMain.on('widget:cal-offset', (e, offset) => {
+  if (!isTrustedSender(e, ['widget.html'])) return;
+  const next = Number(offset);
+  if (!Number.isFinite(next)) return;
+  calMonthOffset = Math.max(-24, Math.min(24, Math.trunc(next)));
+  pushState();
+});
+
+ipcMain.on('widget:menu', e => {
+  if (!isTrustedSender(e, ['widget.html'])) return;
+  if (mainWin && !mainWin.isDestroyed()) showCustomMenu();
+});
+ipcMain.on('menu:select', (e, id) => {
+  if (!isTrustedSender(e, ['menu.html'])) return;
+  if (typeof id === 'string' && id.length <= 32) handleMenuAction(id);
+});
+ipcMain.on('menu:close', e => {
+  if (!isTrustedSender(e, ['menu.html'])) return;
+  closeMenuWindow();
+});
+
+ipcMain.on('widget:open-settings', e => {
+  if (!isTrustedSender(e, ['widget.html'])) return;
+  openSettingsWindow();
+});
+
+ipcMain.on('widget:toggle-todo', async (e, todoId) => {
+  if (!isTrustedSender(e, ['widget.html'])) return;
+  if (typeof todoId !== 'string' || !todoId || todoId.length > 200) return;
+  const item = todosState.find(t => String(t.id) === todoId);
+  if (!item) return;
+
+  if (item.source === 'onedrive-local' && settings.oneDriveLocalPath) {
+    onedriveSync.toggleLocalOneDriveTodo(settings.oneDriveLocalPath, item.id);
+    await syncOneDriveTodos();
+  } else if (item.source === 'onedrive-cloud') {
+    const msRaw = decryptSecret(settings.msOAuthEnc);
+    if (msRaw) {
+      try {
+        const auth = JSON.parse(msRaw);
+        const fresh = await onedriveSync.toggleOneDriveCloudTodo(auth, item.cloudPath || settings.oneDriveCloudPath, item.id);
+        const enc = encryptSecret(JSON.stringify(fresh));
+        if (enc) { settings.msOAuthEnc = enc; saveSettings(); }
+        await syncOneDriveTodos();
+      } catch {}
+    }
+  } else if (item.source === 'ms-todo') {
+    const msRaw = decryptSecret(settings.msOAuthEnc);
+    if (msRaw) {
+      try {
+        const auth = JSON.parse(msRaw);
+        const fresh = await onedriveSync.completeMicrosoftTodo(auth, item.listId, item.id);
+        const enc = encryptSecret(JSON.stringify(fresh));
+        if (enc) { settings.msOAuthEnc = enc; saveSettings(); }
+        await syncOneDriveTodos();
+      } catch {}
+    }
+  }
+});
+
+ipcMain.on('widget:ignore-mouse', (e, ignore) => {
+  if (!isTrustedSender(e, ['widget.html'])) return;
+  if (!mainWin || mainWin.isDestroyed()) return;
+  mainWin.setIgnoreMouseEvents(Boolean(ignore), { forward: true });
+});
+
+// Settings IPC
+/** Schema-driven validation: unknown keys dropped, ranges clamped, enums whitelisted. */
+function sanitizeSettingsPatch(raw, current = settings) {
+  const p = settingsSchema.sanitizePatch(raw, current);
+  if (raw && typeof raw === 'object'
+      && ('offsetSobh' in raw || 'offsetZuhr' in raw || 'offsetMaghrib' in raw)) {
+    p.azanOffsets = settingsSchema.normalizeAzanOffsets({
+      sobh: 'offsetSobh' in raw ? raw.offsetSobh : current.azanOffsets.sobh,
+      zuhr: 'offsetZuhr' in raw ? raw.offsetZuhr : current.azanOffsets.zuhr,
+      maghrib: 'offsetMaghrib' in raw ? raw.offsetMaghrib : current.azanOffsets.maghrib,
+    }, current.azanOffsets);
+  }
+  if ('displayId' in p) {
+    p.displayId = p.displayId === null || p.displayId === '' ? null : Number(p.displayId);
+  }
+  return p;
+}
+
+ipcMain.handle('settings:get', e => {
+  if (!isTrustedSender(e, ['settings.html'])) return null;
+  return getPublicSettings();
+});
+
+/**
+ * Live, disk-free preview used while a slider is being dragged: the widget updates immediately,
+ * nothing is written, and the corner anchor is not touched until settings:update.
+ */
+ipcMain.handle('settings:preview', (e, rawPatch) => {
+  if (!isTrustedSender(e, ['settings.html'])) return null;
+  const patch = sanitizeSettingsPatch(rawPatch);
+  const seq = Number(rawPatch?.__seq) || 0;
+  if (patch.glassBlur === true) lastSentWallKey = '';
+  if (typeof patch.fxMode === 'string') {
+    settings.enableAnimations = patch.fxMode === 'full' || patch.fxMode === 'subtle';
+  }
+  if (typeof patch.tempBoxStyle === 'string') {
+    settings.showTempBox = patch.tempBoxStyle !== 'none';
+  }
+  Object.assign(settings, patch);
+  previewActive = true;
+  clearTimeout(previewIdleTimer);
+  previewIdleTimer = setTimeout(() => { previewActive = false; }, 700);
+  applyWindowGlass();
+  pushState();
+  return { ok: true, seq };
+});
+
+ipcMain.handle('settings:update', async (e, rawPatch) => {
+  if (!isTrustedSender(e, ['settings.html'])) return null;
+  const patch = sanitizeSettingsPatch(rawPatch);
+
+  const cityChanged = (patch.cityName && patch.cityName !== settings.cityName)
+    || (typeof patch.latitude === 'number' && Math.abs(patch.latitude - settings.latitude) > 0.001);
+  const refreshChanged = typeof patch.refreshMinutes === 'number' && patch.refreshMinutes !== settings.refreshMinutes;
+  const todoPathChanged = typeof patch.oneDriveLocalPath === 'string' && patch.oneDriveLocalPath !== settings.oneDriveLocalPath;
+
+  if (typeof patch.gmailAppPassword === 'string') {
+    settings.gmailAppPasswordEnc = encryptSecret(patch.gmailAppPassword);
+    delete patch.gmailAppPassword;
+  }
+  if (typeof patch.googleClientSecret === 'string') {
+    settings.googleClientSecretEnc = encryptSecret(patch.googleClientSecret);
+    delete patch.googleClientSecret;
+  }
+  if (typeof patch.googleIcsUrl === 'string') {
+    settings.googleIcsUrlEnc = encryptSecret(patch.googleIcsUrl);
+    delete patch.googleIcsUrl;
+  }
+  if (typeof patch.startWithWindows === 'boolean') {
+    applyLoginItem(patch.startWithWindows);
+  }
+  if (typeof patch.zOrderMode === 'string') applyZOrderMode(patch.zOrderMode);
+  if (patch.sectionsEnabled && typeof patch.sectionsEnabled === 'object') {
+    settings.sectionsEnabled = { ...settings.sectionsEnabled, ...patch.sectionsEnabled };
+    delete patch.sectionsEnabled;
+  }
+
+  const wasBlur = Boolean(settings.glassBlur);
+  // glassBlur is the on/off switch, glassBackdropMode is the matte/liquid choice. Neither is
+  // derived from the other, so a matte selection survives a restart untouched.
+  if (typeof patch.fxMode === 'string') {
+    settings.enableAnimations = patch.fxMode === 'full' || patch.fxMode === 'subtle';
+  }
+  if (typeof patch.tempBoxStyle === 'string') {
+    settings.showTempBox = patch.tempBoxStyle !== 'none';
+  }
+  previewActive = false;
+  previewDims = null;
+  clearTimeout(previewIdleTimer);
+  clearTimeout(previewResizeTimer);
+  Object.assign(settings, patch);
+  cachedAzan.cacheKey = '';
+  saveSettings();
+
+  if (refreshChanged) scheduleWeatherInterval();
+  if (todoPathChanged) {
+    watchLocalTodoFile();
+    await syncOneDriveTodos();
+  }
+
+  const isBlur = Boolean(settings.glassBlur);
+  if (wasBlur !== isBlur && isBlur) lastSentWallKey = '';
+  applyWindowGlass();
+  if (wasBlur !== isBlur || typeof patch.widgetWidth === 'number' || typeof patch.cornerRadius === 'number' || 'displayId' in patch || typeof patch.lockPosition === 'boolean') {
+    reanchorWindow(settings.widgetWidth, lastCardHeight);
+  }
+
+  if (cityChanged) {
+    cachedWeather = loadWeatherCache();
+    weatherRefresher?.resetBackoff();
+    await refreshWeather();
+  } else {
+    pushState();
+  }
+  return { ...getPublicSettings(), seq: Number(rawPatch?.__seq) || 0 };
+});
+
+ipcMain.handle('settings:reset', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return null;
+  settings = getDefaultSettings();
+  cachedAzan.cacheKey = '';
+  lastSentWallKey = '';
+  googleState = { events: [], unreadCount: null, latestSubject: '' };
+  applyLoginItem(false);
+  saveSettings();
+  scheduleWeatherInterval();
+  watchLocalTodoFile();
+  applyZOrderMode(settings.zOrderMode);
+  applyWindowGlass();
+  reanchorWindow(settings.widgetWidth, lastCardHeight);
+  pushState();
+  await syncOneDriveTodos();
+  await refreshWeather();
+  return getPublicSettings();
+});
+
+ipcMain.handle('settings:export', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return { ok: false };
+  const res = await dialog.showSaveDialog(settingsWin || mainWin, {
+    title: 'ذخیره پشتیبان تنظیمات ویجت',
+    defaultPath: 'persian-widget-settings.json',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (res.canceled || !res.filePath) return { ok: false };
+  const safeCopy = { ...settings };
+  delete safeCopy.googleOAuthEnc;
+  delete safeCopy.googleClientSecretEnc;
+  delete safeCopy.gmailAppPasswordEnc;
+  delete safeCopy.googleIcsUrlEnc;
+  delete safeCopy.msOAuthEnc;
+  fs.writeFileSync(res.filePath, JSON.stringify(safeCopy, null, 2), 'utf8');
+  return { ok: true, path: res.filePath };
+});
+
+ipcMain.handle('settings:import', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return { ok: false };
+  const res = await dialog.showOpenDialog(settingsWin || mainWin, {
+    title: 'بازیابی تنظیمات ویجت از فایل',
+    properties: ['openFile'],
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (res.canceled || !res.filePaths?.[0]) return { ok: false };
+  const wasBlur = Boolean(settings.glassBlur);
+  const raw = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8'));
+  // A backup may come from an older schema: run the same pure migration a normal load uses.
+  const imported = settingsSchema.sanitizePatch(settingsSchema.migrateSettings(raw, getDefaultSettings()), settings);
+  Object.assign(settings, imported, { schemaVersion: settingsSchema.SCHEMA_VERSION });
+  const nextBlur = Boolean(settings.glassBlur);
+  cachedAzan.cacheKey = '';
+  saveSettings();
+  if (wasBlur !== nextBlur) {
+    await recreateMainWindow();
+  } else {
+    applyZOrderMode(settings.zOrderMode);
+    applyWindowGlass();
+    reanchorWindow(settings.widgetWidth, lastCardHeight);
+  }
+  scheduleWeatherInterval();
+  watchLocalTodoFile();
+  await syncOneDriveTodos();
+  await refreshWeather();
+  return { ok: true, settings: getPublicSettings() };
+});
+
+ipcMain.handle('work:session', e => {
+  if (!isTrustedSender(e, ['settings.html'])) return { ok: false };
+  const clock = getCityClock(new Date());
+  const { start, end } = workTimesFor(clock);
+  return {
+    ok: true,
+    auto: settings?.workAutoStart !== false,
+    start,
+    end,
+    // The raw Windows boot minute (before the −3 adjustment), so the auto start can be checked.
+    boot: bootMinuteOn(clock),
+    date: clock.isoDate,
+  };
+});
+
+ipcMain.on('settings:reset-pos', e => { if (isTrustedSender(e, ['settings.html'])) resetPosition(); });
+ipcMain.on('settings:open-dir', e => { if (isTrustedSender(e, ['settings.html'])) shell.openPath(app.getPath('userData')); });
+ipcMain.on('system:open-url', (e, url) => {
+  if (!isTrustedSender(e, ['settings.html'])) return;
+  if (typeof url === 'string' && /^https:\/\//i.test(url)) shell.openExternal(url);
+});
+ipcMain.on('settings:close', e => {
+  if (!isTrustedSender(e, ['settings.html'])) return;
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.close();
+});
+
+ipcMain.handle('city:presets', e => isTrustedSender(e, ['settings.html']) ? weather.PRESET_CITIES : []);
+ipcMain.handle('system:fonts', e => isTrustedSender(e, ['settings.html']) ? winGlass.getInstalledWindowsFonts() : []);
+ipcMain.handle('city:search', (e, q) => isTrustedSender(e, ['settings.html']) && typeof q === 'string' ? weather.searchCities(q) : []);
+ipcMain.handle('city:detect-ip', e => isTrustedSender(e, ['settings.html']) ? weather.detectCityByIp() : null);
+
+// ---- Developer mode (settings page) ----
+ipcMain.handle('dev:azan-test', (e, requestedKey) => {
+  if (!isTrustedSender(e, ['settings.html']) || !settings) return { ok: false };
+  const clock = getCityClock(new Date());
+  const az = getCachedAzan(clock);
+  // Without an explicit key (the single dev-tab button) test the NEXT Azan — that is the one the
+  // widget is counting down to; it used to fall back to Zuhr even when Sobh was next.
+  const nextKey = LOGIC.azanState(clock.min, az.todayTimes).key;
+  const requested = String(requestedKey || '');
+  const key = Object.prototype.hasOwnProperty.call(AZAN_LABELS, requested)
+    ? requested
+    : (Object.prototype.hasOwnProperty.call(AZAN_LABELS, nextKey) ? nextKey : 'zuhr');
+  // The test toast must read like the real one: use that prayer's own time, not the current minute.
+  const testedTime = az.todayTimes.find(a => a[0] === key);
+  azanLog(`dev: azan test triggered from settings (${key})`);
+  // An Azan test must clear the green work-end glow, or the renderer would keep showing it.
+  setWorkEndPulse(false);
+  playAzanMomentSequence(key, AZAN_LABELS[key], testedTime ? testedTime[2] : clock.min);
+  setAzanPreview(true, key);
+  return { ok: true, key, label: AZAN_LABELS[key], color: azanColorFor(key), at: testedTime ? testedTime[2] : clock.min, widgetMs: LOGIC.AZAN_SEQ.widgetMs, pulseMs: LOGIC.AZAN_SEQ.pulseMs };
+});
+
+ipcMain.handle('dev:azan-stop', e => {
+  if (!isTrustedSender(e, ['settings.html'])) return { ok: false };
+  stopAzanPreview();
+  return { ok: true };
+});
+
+ipcMain.handle('dev:workend-test', e => {
+  if (!isTrustedSender(e, ['settings.html']) || !settings) return { ok: false };
+  const clock = getCityClock(new Date());
+  const { start, end } = workTimesFor(clock);
+  // The test must show the same end the widget counts down to (start + the configured workday).
+  const endMin = Number.isFinite(end) && end > start ? end : clock.min;
+  // Mark today's automatic reminder as done, so a dev test at the trigger minute cannot double-fire.
+  lastWorkEndKey = `${clock.isoDate}_workend`;
+  azanLog('dev: work-end pulse test triggered from settings');
+  playWorkEndSequence(endMin);
+  return { ok: true, color: WORK_END_COLOR, at: endMin, widgetMs: LOGIC.AZAN_SEQ.widgetMs, pulseMs: LOGIC.AZAN_SEQ.pulseMs };
+});
+
+ipcMain.handle('dev:azan-log', e => {
+  if (!isTrustedSender(e, ['settings.html'])) return { ok: false, text: '' };
+  try {
+    const text = fs.readFileSync(path.join(app.getPath('userData'), 'logs', 'azan.log'), 'utf8');
+    return { ok: true, text: text.split('\n').filter(Boolean).slice(-30).join('\n') };
+  } catch {
+    return { ok: true, text: '' };
+  }
+});
+
+ipcMain.handle('dev:weather-preview', (e, mode) => {
+  if (!isTrustedSender(e, ['settings.html'])) return { ok: false };
+  const next = String(mode || '');
+  weatherPreviewMode = Object.prototype.hasOwnProperty.call(WEATHER_PREVIEWS, next) ? next : '';
+  pushState();
+  return { ok: true, mode: weatherPreviewMode };
+});
+
+ipcMain.handle('dev:weather-status', e => isTrustedSender(e, ['settings.html']) ? getWeatherStatus() : null);
+
+ipcMain.handle('dev:weather-refresh', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return { ok: false, status: null };
+  await refreshWeather();
+  return { ok: true, status: getWeatherStatus() };
+});
+
+ipcMain.handle('dev:weather-connection', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return { ok: false, results: [] };
+  const targets = [
+    ['api.open-meteo.com', 'https://api.open-meteo.com/v1/forecast?latitude=35.6892&longitude=51.389&current=temperature_2m'],
+    ['air-quality-api.open-meteo.com', 'https://air-quality-api.open-meteo.com/v1/air-quality?latitude=35.6892&longitude=51.389&current=us_aqi'],
+  ];
+  const results = [];
+  for (const [host, url] of targets) {
+    const started = Date.now();
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7000);
+      let res = null;
+      try { res = await fetch(url, { signal: ctrl.signal }); } finally { clearTimeout(timer); }
+      results.push({ host, ok: Boolean(res && res.ok), status: res ? res.status : 0, ms: Date.now() - started });
+    } catch (error) {
+      results.push({ host, ok: false, status: 0, ms: Date.now() - started, error: String((error && error.message) || error) });
+    }
+  }
+  return { ok: true, results };
+});
+
+ipcMain.on('settings:open-logs', e => {
+  if (!isTrustedSender(e, ['settings.html'])) return;
+  const dir = path.join(app.getPath('userData'), 'logs');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  shell.openPath(dir);
+});
+
+// Google OAuth & Sync IPC
+ipcMain.handle('google:oauth-start', async (e, arg) => {
+  if (!isTrustedSender(e, ['settings.html'])) throw new Error('Unauthorized IPC sender');
+  const clientId = typeof arg === 'string' ? arg : (arg?.clientId || '');
+  const typedSecret = typeof arg === 'object' ? String(arg?.clientSecret || '').trim() : '';
+  settings.googleClientId = String(clientId || '').trim();
+  if (typedSecret) {
+    const encSec = encryptSecret(typedSecret);
+    if (encSec) settings.googleClientSecretEnc = encSec;
+  }
+  saveSettings();
+  // The secret field is write-only in the UI, so a blank field means "use the stored secret".
+  const clientSecret = typedSecret || decryptSecret(settings.googleClientSecretEnc);
+  const auth = await googleSync.startGoogleOAuth(settings.googleClientId, clientSecret, url => shell.openExternal(url));
+  const encAuth = encryptSecret(JSON.stringify(auth));
+  if (!encAuth) throw new Error('رمزنگاری ویندوز (safeStorage) در دسترس نیست.');
+  settings.googleOAuthEnc = encAuth;
+  settings.googleOAuthEmail = auth.email || '';
+  saveSettings();
+  await syncGoogleServices();
+  return { email: settings.googleOAuthEmail };
+});
+ipcMain.handle('google:oauth-disconnect', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return false;
+  settings.googleOAuthEnc = '';
+  settings.googleOAuthEmail = '';
+  saveSettings();
+  await syncGoogleServices();
+  return true;
+});
+ipcMain.handle('google:sync-now', e => isTrustedSender(e, ['settings.html']) ? syncGoogleServices() : null);
+
+// OneDrive & To-Do IPC
+ipcMain.handle('onedrive:browse-file', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return null;
+  const startDir = onedriveSync.detectLocalOneDriveDir() || app.getPath('documents');
+  const res = await dialog.showOpenDialog(settingsWin || mainWin, {
+    title: 'انتخاب فایل کارها (OneDrive)',
+    defaultPath: startDir,
+    filters: [{ name: 'Todo Files', extensions: ['md', 'txt', 'json'] }],
+    properties: ['openFile'],
+  });
+  if (res.canceled || !res.filePaths?.length) return null;
+  settings.oneDriveLocalPath = res.filePaths[0];
+  saveSettings();
+  watchLocalTodoFile();
+  await syncOneDriveTodos();
+  return settings.oneDriveLocalPath;
+});
+
+ipcMain.handle('onedrive:create-default', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return null;
+  const target = settings.oneDriveLocalPath || onedriveSync.getDefaultLocalTodoPath() || path.join(app.getPath('documents'), 'widget-todo.md');
+  if (!fs.existsSync(target)) {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, '# کارهای من\n- [ ] بررسی ایمیل‌های امروز\n- [ ] مرور تقویم هفتگی\n', 'utf8');
+  }
+  settings.oneDriveLocalPath = target;
+  saveSettings();
+  watchLocalTodoFile();
+  await syncOneDriveTodos();
+  return target;
+});
+
+ipcMain.handle('onedrive:add-todo', async (e, title) => {
+  if (!isTrustedSender(e, ['settings.html']) || typeof title !== 'string') return null;
+  const target = settings.oneDriveLocalPath || onedriveSync.getDefaultLocalTodoPath() || path.join(app.getPath('documents'), 'widget-todo.md');
+  settings.oneDriveLocalPath = target;
+  saveSettings();
+  onedriveSync.addLocalOneDriveTodo(target, title);
+  watchLocalTodoFile();
+  return await syncOneDriveTodos();
+});
+
+ipcMain.handle('onedrive:oauth-start', async (e, clientId) => {
+  if (!isTrustedSender(e, ['settings.html'])) throw new Error('Unauthorized IPC sender');
+  settings.msClientId = String(clientId || '').trim();
+  saveSettings();
+  const auth = await onedriveSync.startMicrosoftOAuth(settings.msClientId, url => shell.openExternal(url));
+  const enc = encryptSecret(JSON.stringify(auth));
+  if (!enc) throw new Error('رمزنگاری ویندوز (safeStorage) در دسترس نیست.');
+  settings.msOAuthEnc = enc;
+  settings.msOAuthEmail = auth.email || '';
+  saveSettings();
+  await syncOneDriveTodos();
+  return { email: settings.msOAuthEmail };
+});
+
+ipcMain.handle('onedrive:oauth-disconnect', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return false;
+  settings.msOAuthEnc = '';
+  settings.msOAuthEmail = '';
+  saveSettings();
+  await syncOneDriveTodos();
+  return true;
+});
+
+ipcMain.handle('onedrive:sync-now', e => isTrustedSender(e, ['settings.html']) ? syncOneDriveTodos() : null);
+
+ipcMain.handle('onedrive:cloud-list', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return [];
+  const msRaw = decryptSecret(settings.msOAuthEnc);
+  if (!msRaw) throw new Error('ابتدا با مرورگر به حساب مایکروسافت وارد شوید.');
+  const auth = JSON.parse(msRaw);
+  const res = await onedriveSync.listOneDriveCloudFiles(auth);
+  if (res.auth) {
+    const enc = encryptSecret(JSON.stringify(res.auth));
+    if (enc) { settings.msOAuthEnc = enc; saveSettings(); }
+  }
+  return res.files || [];
+});
+
+ipcMain.handle('onedrive:cloud-create-sample', async (e, cloudPath) => {
+  if (!isTrustedSender(e, ['settings.html'])) return null;
+  const msRaw = decryptSecret(settings.msOAuthEnc);
+  if (!msRaw) throw new Error('ابتدا با مرورگر به حساب مایکروسافت وارد شوید.');
+  const targetPath = String(cloudPath || settings.oneDriveCloudPath || 'widget-todo.md').trim();
+  const auth = JSON.parse(msRaw);
+  const fresh = await onedriveSync.putOneDriveCloudContent(
+    auth,
+    targetPath,
+    '# کارهای من\n- [ ] بررسی ایمیل‌های امروز\n- [ ] مرور کارهای OneDrive\n'
+  );
+  settings.oneDriveCloudPath = targetPath;
+  const enc = encryptSecret(JSON.stringify(fresh));
+  if (enc) settings.msOAuthEnc = enc;
+  saveSettings();
+  return await syncOneDriveTodos();
+});
+
+ipcMain.handle('onedrive:add-cloud-todo', async (e, { target, title } = {}) => {
+  if (!isTrustedSender(e, ['settings.html']) || typeof title !== 'string') return null;
+  const msRaw = decryptSecret(settings.msOAuthEnc);
+  if (!msRaw) throw new Error('ابتدا با مرورگر به حساب مایکروسافت وارد شوید.');
+  const auth = JSON.parse(msRaw);
+  let fresh = auth;
+  if (target === 'ms-todo') {
+    fresh = await onedriveSync.createMicrosoftTodo(auth, title);
+  } else {
+    fresh = await onedriveSync.addOneDriveCloudTodo(auth, settings.oneDriveCloudPath || 'widget-todo.md', title);
+  }
+  const enc = encryptSecret(JSON.stringify(fresh));
+  if (enc) settings.msOAuthEnc = enc;
+  saveSettings();
+  return await syncOneDriveTodos();
+});
+
+// ---- GitHub Auto-Updater ----
+let updateCheckInFlight = null;
+let lastUpdateStatus = {
+  state: 'idle',
+  currentVersion: app.getVersion(),
+  remoteVersion: app.getVersion(),
+  checkedAt: 0,
+  message: '',
+};
+
+function updaterLog(msg) {
+  try {
+    const dir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'updater.log'), `${new Date().toISOString()} ${msg}\n`, 'utf8');
+  } catch {}
+}
+
+async function runAutoUpdateCheck({ manual = false } = {}) {
+  if (updateCheckInFlight) return updateCheckInFlight;
+  updateCheckInFlight = (async () => {
+    const curVer = app.getVersion();
+    lastUpdateStatus = {
+      state: 'checking',
+      currentVersion: curVer,
+      remoteVersion: curVer,
+      checkedAt: Date.now(),
+      message: 'در حال بررسی نسخه جدید در گیت‌هاب...',
+    };
+    const res = await updater.checkForUpdate(curVer, { isPackaged: app.isPackaged });
+    if (res.error) {
+      updaterLog(`check skipped/failed (${res.error})`);
+      lastUpdateStatus = {
+        state: res.error === 'no-release' ? 'up-to-date' : 'error',
+        currentVersion: curVer,
+        remoteVersion: res.remoteVersion || curVer,
+        checkedAt: Date.now(),
+        message: res.error === 'no-release'
+          ? 'شما از آخرین نسخه استفاده می‌کنید.'
+          : (manual ? `خطا در بررسی بروزرسانی (${res.error})` : ''),
+      };
+      return lastUpdateStatus;
+    }
+
+    if (!res.available) {
+      updaterLog(`up-to-date (${curVer}, remote=${res.remoteVersion})`);
+      lastUpdateStatus = {
+        state: 'up-to-date',
+        currentVersion: curVer,
+        remoteVersion: res.remoteVersion || curVer,
+        checkedAt: Date.now(),
+        message: 'شما از آخرین نسخه استفاده می‌کنید.',
+      };
+      return lastUpdateStatus;
+    }
+
+    updaterLog(`update found: ${curVer} -> ${res.remoteVersion} (${res.assetKind})`);
+    lastUpdateStatus = {
+      state: 'downloading',
+      currentVersion: curVer,
+      remoteVersion: res.remoteVersion,
+      checkedAt: Date.now(),
+      message: `در حال دانلود نسخه ${res.remoteVersion}...`,
+    };
+    try {
+      if (Notification.isSupported()) {
+        new Notification({
+          title: APP_DISPLAY_NAME,
+          body: `نسخه جدید ${res.remoteVersion} یافت شد؛ در حال دانلود و بروزرسانی خودکار...`,
+          icon: fs.existsSync(APP_ICON_PNG) ? APP_ICON_PNG : undefined,
+          silent: true,
+        }).show();
+      }
+    } catch {}
+
+    try {
+      await updater.prepareAndLaunchUpdater(res, {
+        isPackaged: app.isPackaged,
+        appPath: app.getAppPath(),
+        execPath: process.execPath,
+        workDir: path.join(app.getPath('userData'), 'update-staging'),
+      });
+      updaterLog(`updater staged for ${res.remoteVersion}; quitting to apply & relaunch`);
+      lastUpdateStatus = {
+        state: 'installing',
+        currentVersion: curVer,
+        remoteVersion: res.remoteVersion,
+        checkedAt: Date.now(),
+        message: `در حال نصب نسخه ${res.remoteVersion} و اجرای مجدد...`,
+      };
+      isQuitting = true;
+      setTimeout(() => app.quit(), 250);
+      return lastUpdateStatus;
+    } catch (err) {
+      updaterLog(`update apply failed :: ${err?.stack || err}`);
+      lastUpdateStatus = {
+        state: 'error',
+        currentVersion: curVer,
+        remoteVersion: res.remoteVersion,
+        checkedAt: Date.now(),
+        message: `خطا در دانلود یا نصب نسخه جدید: ${err?.message || err}`,
+      };
+      return lastUpdateStatus;
+    }
+  })().finally(() => {
+    updateCheckInFlight = null;
+  });
+  return updateCheckInFlight;
+}
+
+ipcMain.handle('app:version', e => {
+  if (!isTrustedSender(e, ['settings.html'])) return null;
+  return {
+    version: app.getVersion(),
+    repo: updater.DEFAULT_REPO,
+    status: lastUpdateStatus,
+  };
+});
+
+ipcMain.handle('app:check-update', async e => {
+  if (!isTrustedSender(e, ['settings.html'])) return null;
+  return await runAutoUpdateCheck({ manual: true });
+});
