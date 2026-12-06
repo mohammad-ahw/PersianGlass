@@ -359,6 +359,9 @@ Remove-Item -LiteralPath '${psEscape(workDir)}' -Recurse -Force -ErrorAction Sil
       `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${psEscape(relaunch)}' } | Out-Null`,
     ], { windowsHide: true, timeout: 20000 });
   } catch (err) {
+    try {
+      fs.appendFileSync(logPath, `${new Date().toISOString()} launcher: WMI create failed (${err?.message || err}); falling back to spawn\n`, 'utf8');
+    } catch {}
     // Fall back to a plain detached spawn; it fails on portable builds but works from a source
     // checkout, and the script itself logs what it managed to do either way.
     const child = spawn('powershell.exe', [
