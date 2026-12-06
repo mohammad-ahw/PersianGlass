@@ -30,9 +30,11 @@ const AI = {
   maghrib: half + '<path d="M12 19v3M10.5 20.5L12 22l1.5-1.5"/>',
   // Green work-end reminder: same look as the Azan animation, with a clock icon.
   workend: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  // Milk-white flight alarm: a plane on the same Azan row.
+  flight: '<path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 00-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/>',
 };
-const AZC = { sobh: '#9fb8ff', zuhr: '#fff1c2', maghrib: '#ff8a4c', workend: '#6fe3a0' };
-const AZL = { sobh: 'صبح', zuhr: 'ظهر', maghrib: 'مغرب', workend: 'پایان ساعت کاری' };
+const AZC = { sobh: '#9fb8ff', zuhr: '#fff1c2', maghrib: '#ff8a4c', workend: '#6fe3a0', flight: '#f6f9ff' };
+const AZL = { sobh: 'صبح', zuhr: 'ظهر', maghrib: 'مغرب', workend: 'پایان ساعت کاری', flight: 'پرواز' };
 
 const LEAF1 = '<path d="M6 0C10 3 11 7 6 11C1 7 2 3 6 0z"/>';
 const LEAF2 = '<path d="M6 1l1.3 2.4 2.4-.8-.8 2.6 2.2 1.1-2.4 1 .4 2.6L6 8.8 4.9 9.9l.4-2.6-2.4-1 2.2-1.1-.8-2.6 2.4.8z"/>';
@@ -55,6 +57,8 @@ const S = {
   azanPreview: false,
   azanPreviewKey: '',
   workEndPulse: false,
+  flightPulse: false,
+  flightArmed: false,
   curTemp: null,
   todayMin: null,
   todayMax: null,
@@ -1025,10 +1029,11 @@ function render() {
     // A real active Azan always wins over a developer preview or the green work-end glow.
     const previewKey = previewOn && !az.active && S.azanPreviewKey && AZC[S.azanPreviewKey] ? S.azanPreviewKey : '';
     const workEndOn = Boolean(S.workEndPulse) && !az.active;
-    // The green work-end look wins over a leftover prayer preview; main also clears the other
-    // side on every trigger, this is the last line of defence.
-    const overrideKey = workEndOn ? 'workend' : previewKey;
-    const azOn = az.active || previewOn || workEndOn;
+    // The milk-white flight alarm wins over a leftover preview; main clears the others on every
+    // trigger, this is the last line of defence.
+    const flightOn = Boolean(S.flightPulse) && !az.active;
+    const overrideKey = flightOn ? 'flight' : workEndOn ? 'workend' : previewKey;
+    const azOn = az.active || previewOn || workEndOn || flightOn;
     const azKey = overrideKey || az.key;
     const azLabel = overrideKey
       ? ((S.azTimes.find(a => a[0] === overrideKey) || [])[1] || AZL[overrideKey] || az.label)
@@ -1049,13 +1054,21 @@ function render() {
     $('ai').innerHTML = `<svg viewBox="0 0 24 24">${AI[azKey] || AI.zuhr}</svg>`;
     $('azt').textContent = (!azOn && S.showAzanClock) ? hm(targetMin % 1440) : '';
     if (azOn) {
-      const isWorkEnd = azKey === 'workend';
-      $('az1').textContent = isWorkEnd ? azLabel : `اذان ${azLabel}`;
-      $('az2').textContent = isWorkEnd ? `ساعت ${hm((S.workEnd ?? 1020) % 1440)}` : 'وقت نماز';
+      if (azKey === 'flight') {
+        // Same row, same look as "اذان …", just the flight line.
+        $('az1').textContent = 'هواپیما آماده‌ی پرواز است!';
+        $('az2').textContent = 'اعلام آماده‌ی پرواز';
+      } else {
+        const isWorkEnd = azKey === 'workend';
+        $('az1').textContent = isWorkEnd ? azLabel : `اذان ${azLabel}`;
+        $('az2').textContent = isWorkEnd ? `ساعت ${hm((S.workEnd ?? 1020) % 1440)}` : 'وقت نماز';
+      }
     } else {
       $('az1').textContent = L.fmtRemain(rem);
       $('az2').textContent = `تا اذان ${azLabel}`;
     }
+    // Only when the developer key is set: the double-click shortcut is otherwise off entirely.
+    $('az').title = !azOn && S.flightArmed ? 'دو بار کلیک: اعلان پرواز' : '';
   } else {
     $('azl').classList.remove('on');
   }
@@ -1176,6 +1189,14 @@ document.addEventListener('visibilitychange', () => {
   };
 
   wEl.addEventListener('mouseenter', () => setIgnore(false));
+
+  // Flight alarm: double-click the Azan countdown icon/row. The developer key (Developer settings)
+  // decides whether this does anything at all; main also refuses unarmed requests.
+  $('az').addEventListener('dblclick', e => {
+    e.stopPropagation();
+    if (!S.flightArmed) return;
+    window.widgetApi?.flight();
+  });
   document.addEventListener('pointermove', e => {
     const r = wEl.getBoundingClientRect();
     const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;

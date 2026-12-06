@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('settingsApi', {
   addCloudTodo: (target, title) => ipcRenderer.invoke('onedrive:add-cloud-todo', { target, title }),
   // Developer mode
   testAzanSequence: key => ipcRenderer.invoke('dev:azan-test', key),
+  testFlight: () => ipcRenderer.invoke('dev:flight-test'),
   testWorkEndPulse: () => ipcRenderer.invoke('dev:workend-test'),
   stopAzanPreview: () => ipcRenderer.invoke('dev:azan-stop'),
   getAzanLog: () => ipcRenderer.invoke('dev:azan-log'),

@@ -130,6 +130,7 @@ function applyNativeGlass(browserWin, {
   blurStrength = 25,
   accentBgr = 0x20130e,
   useSystemMaterial = false,
+  material = 'acrylic',
 } = {}) {
   if (!browserWin || browserWin.isDestroyed()) return;
   const hwnd = bufferToHwnd(browserWin.getNativeWindowHandle());
@@ -160,7 +161,8 @@ function applyNativeGlass(browserWin, {
   DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, new Uint32Array([DWMWA_COLOR_NONE]), 4);
 
   if (useSystemMaterial) {
-    try { browserWin.setBackgroundMaterial('acrylic'); } catch {}
+    const mat = material === 'mica' || material === 'tabbed' || material === 'none' ? material : 'acrylic';
+    try { browserWin.setBackgroundMaterial(mat); } catch {}
     // DWM fades the system backdrop to a solid colour as soon as the window is no longer
     // non-client active; that is what made the card turn flat after clicking away from it.
     // Reporting NC activation keeps the acrylic painted on this unfocused desktop widget

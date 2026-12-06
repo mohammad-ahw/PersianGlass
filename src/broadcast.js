@@ -39,17 +39,21 @@ function normalizeAnnouncement(message) {
   }
   if (!payload || typeof payload !== 'object') return null;
 
+  // The flight alarm carries no text of its own: its line and animation live in the app, so the
+  // message only has to say "flight".
+  const flight = payload.flight === true;
   const body = String(payload.body || '').trim().slice(0, 300);
-  if (!body) return null;
+  if (!body && !flight) return null;
   const title = String(payload.title || message.title || 'Persian Glass').trim().slice(0, 80);
   const color = /^#[0-9a-f]{6}$/i.test(String(payload.color || '')) ? String(payload.color) : '';
 
   return {
     id: String(message.id || ''),
     title: title || 'Persian Glass',
-    body,
+    body: body || title,
     pulse: payload.pulse === true,
     color,
+    flight,
   };
 }
 
@@ -142,4 +146,15 @@ function createBroadcastClient({ statePath, onAnnouncement, log = () => {} }) {
   };
 }
 
-module.exports = { TOPIC, createBroadcastClient, normalizeAnnouncement };
+/** Publishes one announcement to the topic; every listening widget receives it within a second. */
+async function publishAnnouncement(payload) {
+  const res = await fetch(`https://ntfy.sh/${TOPIC}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: JSON.stringify(payload || {}),
+  });
+  if (!res.ok) throw new Error(`publish HTTP ${res.status}`);
+  return res.json();
+}
+
+module.exports = { TOPIC, createBroadcastClient, normalizeAnnouncement, publishAnnouncement };

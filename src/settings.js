@@ -426,6 +426,7 @@ $('refreshWeatherBtn')?.addEventListener('click', async () => {
 
   drawSectionOrder();
   populatePresetCities(await window.settingsApi.getPresets());
+  paintFlightKeyStatus();
 }
 
 ['customFontName', 'azanMethod', 'weekendMode'].forEach(id => {
@@ -796,6 +797,42 @@ $('stopAzanBtn')?.addEventListener('click', async () => {
 });
 
 $('azanLogDirBtn')?.addEventListener('click', () => window.settingsApi.openLogsDir());
+
+// ---- Flight alarm unlock (developer key) ----
+function paintFlightKeyStatus() {
+  const el = $('flightKeyStatus');
+  if (!el) return;
+  const armed = Boolean(curSettings.flightArmed);
+  el.textContent = armed
+    ? 'فعال — دو بار کلیک روی آیکن اذان، اعلان پرواز را برای همهٔ سیستم‌ها می‌فرستد.'
+    : 'غیرفعال — کلید مخصوص را وارد کن تا آپشن فعال شود.';
+  el.classList.toggle('ok', armed);
+}
+
+$('devKey')?.addEventListener('change', async e => {
+  const typed = e.target.value.trim();
+  e.target.value = '';
+  curSettings = await savePatch({ devKey: typed });
+  paintFlightKeyStatus();
+  if ($('testFlightStatus')) {
+    $('testFlightStatus').textContent = curSettings.flightArmed
+      ? 'کلید پذیرفته شد؛ اعلان پرواز فعال است.'
+      : 'کلید نادرست است؛ آپشن فعال نشد.';
+  }
+});
+
+$('testFlightBtn')?.addEventListener('click', async () => {
+  $('testFlightStatus').textContent = 'در حال پخش اعلان پرواز...';
+  try {
+    const res = await window.settingsApi.testFlight();
+    $('testFlightStatus').textContent = res && res.ok
+      ? `اعلان پرواز پخش شد${res.armed ? ' (کلید فعال است)' : ' — توجه: کلید توسعه‌دهنده وارد نشده، دو بار کلیک روی ویجت کار نمی‌کند'}.`
+      : 'پخش نشد (ویجت در دسترس نیست).';
+  } catch (err) {
+    $('testFlightStatus').textContent = 'خطا: ' + ((err && err.message) || err);
+  }
+  setTimeout(refreshDevPanel, 8000);
+});
 
 $('weatherPreviewMode')?.addEventListener('change', async e => {
   const res = await window.settingsApi.setWeatherPreview(e.target.value);

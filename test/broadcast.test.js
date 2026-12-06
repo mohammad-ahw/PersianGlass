@@ -16,7 +16,19 @@ test('broadcast: parses a JSON announcement with pulse and colour', () => {
     body: 'نسخه جدید آمد',
     pulse: true,
     color: '#6fe3a0',
+    flight: false,
   });
+});
+
+test('broadcast: a flight alarm needs no body and keeps its flag', () => {
+  const ann = broadcast.normalizeAnnouncement({
+    event: 'message',
+    id: 'f1',
+    message: JSON.stringify({ flight: true, color: '#f6f9ff' }),
+  });
+  assert.equal(ann.flight, true);
+  assert.equal(ann.color, '#f6f9ff');
+  assert.equal(ann.body.length > 0, true);
 });
 
 test('broadcast: plain text becomes the body and a bad colour is dropped', () => {

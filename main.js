@@ -55,6 +55,16 @@ const AZAN_LABELS = { sobh: 'صبح', zuhr: 'ظهر', maghrib: 'مغرب' };
 // Work-end reminder: same sequence as the Azan alarm, painted green.
 const WORK_END_COLOR = '#6fe3a0';
 const WORK_END_LABEL = 'پایان ساعت کاری';
+// Flight alarm: a milk-white pulse with a plane animation, sent to every running copy. The
+// double-click shortcut on the Azan icon stays dead until this key is typed in Developer mode.
+const DEV_UNLOCK_KEY = 'MH-FLIGHT-9f4c';
+const FLIGHT_COLOR = '#f6f9ff';
+const FLIGHT_TEXT = 'هواپیما آماده‌ی پرواز است!';
+
+/** The flight option exists only after the developer key is entered in Developer settings. */
+function isFlightArmed() {
+  return Boolean(settings && String(settings.devKey || '').trim() === DEV_UNLOCK_KEY);
+}
 
 /** The configured pulse/azan colour of one prayer, falling back to its default. */
 function azanColorFor(key) {
@@ -132,6 +142,9 @@ let azanPreviewKey = '';
 let workEndPulseUntil = 0;
 let workEndPulseTimer = null;
 let lastWorkEndKey = '';
+let flightPulseUntil = 0;
+let flightPulseTimer = null;
+let lastOwnFlightId = '';
 let weatherPreviewMode = '';
 let lastWallSampleKey = '';
 let cachedWallAccent = null;
@@ -363,11 +376,13 @@ function getPublicSettings() {
   }
   // Secrets are write-only: the settings page learns whether one is stored, never its value.
   const {
-    googleClientSecretEnc, googleOAuthEnc, googleIcsUrlEnc, gmailAppPasswordEnc, msOAuthEnc,
+    googleClientSecretEnc, googleOAuthEnc, googleIcsUrlEnc, gmailAppPasswordEnc, msOAuthEnc, devKey,
     ...publicSettings
   } = settings;
   return {
     ...publicSettings,
+    // The developer key itself never leaves the main process; the page only learns whether it is set.
+    flightArmed: isFlightArmed(),
     safeStorageAvailable: safeStorage.isEncryptionAvailable(),
     secretFlags: {
       googleClientSecret: Boolean(googleClientSecretEnc),
@@ -602,6 +617,9 @@ function buildStatePayload(now = new Date()) {
     azanPreviewKey: Date.now() < azanPreviewUntil ? azanPreviewKey : '',
     // Green work-end look: the widget keeps its Azan animation in green for 5 minutes.
     workEndPulse: Date.now() < workEndPulseUntil,
+    // Milk-white flight look on the widget, plus whether the double-click shortcut is unlocked.
+    flightPulse: Date.now() < flightPulseUntil,
+    flightArmed: isFlightArmed(),
     // The settings page lets each prayer pick its colour; the renderer paints its own animation
     // with the same value the pulse overlay uses.
     azanColors: settings ? { ...(settings.azanColors || AZAN_COLORS) } : { ...AZAN_COLORS },
@@ -620,10 +638,10 @@ function pushState() {
 
 function applyWindowGlass() {
   if (!mainWin || mainWin.isDestroyed()) return;
-  // Same material as the settings panel: Windows' own acrylic (not a CSS tint), so the widget
-  // blurs the desktop behind it exactly like a Windows flyout. applyNativeGlass also re-asserts
-  // non-client activation, because DWM otherwise fades the backdrop to a solid tint while the
-  // window is unfocused (the widget never holds focus on the desktop).
+  // Windows' "transient" acrylic is only painted while its window is active, so a desktop widget
+  // that is never focused showed it flat until it was clicked. Mica is the material Windows keeps
+  // painted for the whole lifetime of the window, so the card is glassy from the first frame and
+  // stays glassy after clicking anywhere else.
   const accent = getWindowsAccentInfo();
   winGlass.applyNativeGlass(mainWin, {
     mode: 'acrylic',
@@ -631,6 +649,7 @@ function applyWindowGlass() {
     tone: 'neutral',
     accentBgr: accent.accentBgr,
     useSystemMaterial: true,
+    material: 'mica',
   });
   applyWidgetRegionNow();
 }
@@ -789,6 +808,7 @@ function stopAzanPreview() {
   }
   if (azanElevated) endAzanElevation();
   setWorkEndPulse(false);
+  setFlightPulse(false);
   setAzanPreview(false);
   azanLog('dev: azan test stopped');
 }
@@ -802,6 +822,21 @@ function setWorkEndPulse(on) {
     workEndPulseTimer = setTimeout(() => {
       workEndPulseTimer = null;
       workEndPulseUntil = 0;
+      pushState();
+    }, LOGIC.AZAN_SEQ.haloMs);
+  }
+  pushState();
+}
+
+/** Milk-white flight look: on for haloMs, like the Azan animation window. */
+function setFlightPulse(on) {
+  clearTimeout(flightPulseTimer);
+  flightPulseTimer = null;
+  flightPulseUntil = on ? Date.now() + LOGIC.AZAN_SEQ.haloMs : 0;
+  if (on) {
+    flightPulseTimer = setTimeout(() => {
+      flightPulseTimer = null;
+      flightPulseUntil = 0;
       pushState();
     }, LOGIC.AZAN_SEQ.haloMs);
   }
@@ -1293,7 +1328,9 @@ async function createMainWindow() {
     icon: APP_ICON_PNG,
     show: false,
     backgroundColor: '#00000000',
-    backgroundMaterial: 'acrylic',
+    // Mica (not acrylic): acrylic is only drawn while the window is active, and this widget is a
+    // desktop card that never holds focus.
+    backgroundMaterial: 'mica',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1458,6 +1495,14 @@ function broadcastLog(message) {
  * The pulse reuses the Azan elevation so the widget joins it above other windows, then drops back.
  */
 function showAnnouncement(ann) {
+  // A flight alarm looks nothing like a text announcement: white pulse, plane animation, and the
+  // widget's own Azan-style line instead of a toast. A copy that published it already played it.
+  if (ann.flight) {
+    if (ann.id && ann.id === lastOwnFlightId) return;
+    broadcastLog(`flight received (${ann.id || 'no-id'})`);
+    playFlightSequence();
+    return;
+  }
   broadcastLog(`showing: ${ann.title} — ${ann.body}`);
   try {
     showDesktopToast(ann.title, ann.body);
@@ -1488,6 +1533,52 @@ function startBroadcastAnnouncements() {
   return client;
 }
 
+/**
+ * Plays the flight alarm locally: milk-white full-screen pulse with the plane animation, the
+ * widget lifted above other windows, and its Azan-style line for the next 5 minutes.
+ */
+function playFlightSequence() {
+  azanLog('flight sequence start');
+  // A running Azan preview / work-end glow would win in the renderer, so clear them first.
+  setAzanPreview(false);
+  setWorkEndPulse(false);
+  setFlightPulse(true);
+  try {
+    if (settings.notifyAzanEnabled) showDesktopToast(FLIGHT_TEXT, 'اعلام آماده‌ی پرواز');
+  } catch (error) { azanLog('flight toast failed :: ' + ((error && error.message) || error)); }
+  azanElevated = true;
+  try { elevateWidgetForAzan(); } catch (error) { azanLog('flight elevate failed :: ' + ((error && error.message) || error)); }
+  try {
+    spawnFullscreenPulseOverlays('flight', FLIGHT_COLOR, { kind: 'flight' });
+  } catch (error) { azanLog('flight pulse failed :: ' + ((error && error.message) || error)); }
+  const holdMs = (settings.azanScreenPulse ? LOGIC.AZAN_SEQ.pulseMs : 0) + 600;
+  setTimeout(() => { try { endAzanElevation(); } catch {} }, holdMs);
+}
+
+/**
+ * Fires the flight alarm here and publishes it to every running copy. The id of our own message is
+ * remembered so the stream echo does not play it a second time.
+ */
+async function triggerFlight() {
+  const armed = isFlightArmed();
+  playFlightSequence();
+  let id = '';
+  try {
+    const res = await broadcast.publishAnnouncement({
+      flight: true,
+      color: FLIGHT_COLOR,
+      title: FLIGHT_TEXT,
+      body: FLIGHT_TEXT,
+    });
+    id = res && res.id ? String(res.id) : '';
+    if (id) lastOwnFlightId = id;
+    broadcastLog(`flight published ${id || '(no id)'}`);
+  } catch (error) {
+    broadcastLog('flight publish failed :: ' + ((error && error.message) || error));
+  }
+  return { armed, id };
+}
+
 function destroyPulseWindows() {
   for (const pw of pulseWins) {
     if (pw && !pw.isDestroyed()) pw.destroy();
@@ -1499,9 +1590,11 @@ function destroyPulseWindows() {
  * Spawns click-through full-screen Azan pulse overlays across every monitor for pulseMs.
  * Note: works cleanly on windowed & borderless fullscreen apps; exclusive D3D fullscreen may stay above.
  */
-function spawnFullscreenPulseOverlays(azanKey, colorOverride = '') {
+function spawnFullscreenPulseOverlays(azanKey, colorOverride = '', opts = {}) {
   destroyPulseWindows();
-  if (!settings.azanScreenPulse) {
+  const kind = opts.kind || '';
+  // The Azan pulse switch must not silence the flight alarm: that is its own feature.
+  if (!settings.azanScreenPulse && kind !== 'flight') {
     azanLog('pulse skipped: azanScreenPulse is off');
     return;
   }
@@ -1559,7 +1652,7 @@ function spawnFullscreenPulseOverlays(azanKey, colorOverride = '') {
     const reveal = () => {
       if (revealed || pw.isDestroyed()) return;
       revealed = true;
-      pw.webContents.send('pulse:init', { color, originX, originY });
+      pw.webContents.send('pulse:init', { color, originX, originY, kind });
       pw.showInactive();
       pw.moveTop();
       armPulseTeardown();
@@ -1577,6 +1670,7 @@ function spawnFullscreenPulseOverlays(azanKey, colorOverride = '') {
     pw.loadFile(path.join(__dirname, 'src', 'azan-pulse.html'), {
       query: {
         color,
+        kind,
         ox: String(Math.round(originX)),
         oy: String(Math.round(originY)),
       },
@@ -2031,6 +2125,15 @@ ipcMain.on('widget:toggle-todo', async (e, todoId) => {
   }
 });
 
+ipcMain.on('widget:flight', e => {
+  if (!isTrustedSender(e, ['widget.html'])) return;
+  if (!isFlightArmed()) {
+    broadcastLog('flight ignored: developer key is not set');
+    return;
+  }
+  triggerFlight().catch(error => broadcastLog('flight failed :: ' + ((error && error.message) || error)));
+});
+
 ipcMain.on('widget:ignore-mouse', (e, ignore) => {
   if (!isTrustedSender(e, ['widget.html'])) return;
   if (!mainWin || mainWin.isDestroyed()) return;
@@ -2259,6 +2362,12 @@ ipcMain.handle('dev:azan-test', (e, requestedKey) => {
   playAzanMomentSequence(key, AZAN_LABELS[key], testedTime ? testedTime[2] : clock.min);
   setAzanPreview(true, key);
   return { ok: true, key, label: AZAN_LABELS[key], color: azanColorFor(key), at: testedTime ? testedTime[2] : clock.min, widgetMs: LOGIC.AZAN_SEQ.widgetMs, pulseMs: LOGIC.AZAN_SEQ.pulseMs };
+});
+
+ipcMain.handle('dev:flight-test', async e => {
+  if (!isTrustedSender(e, ['settings.html']) || !settings) return { ok: false };
+  const res = await triggerFlight();
+  return { ok: true, armed: res.armed, id: res.id };
 });
 
 ipcMain.handle('dev:azan-stop', e => {

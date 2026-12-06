@@ -91,6 +91,10 @@ const SCHEMA = {
   x: { type: 'num', min: -20000, max: 20000, default: null, consumer: 'main', nullable: true },
   y: { type: 'num', min: -20000, max: 20000, default: null, consumer: 'main', nullable: true },
 
+  // ---- developer unlock (main process only; never sent to the settings page) ----
+  // Typing the private key in Developer mode arms the double-click flight alarm on the widget.
+  devKey: { type: 'str', default: '', maxLen: 80, uiId: 'devKey', consumer: 'main' },
+
   // ---- Google (secrets are stored encrypted and never sent to the settings page) ----
   googleClientId: { type: 'str', default: '', maxLen: 200, uiId: 'googleClientId', consumer: 'main' },
   googleClientSecretEnc: { type: 'secret', default: '', uiId: 'googleClientSecret', consumer: 'main' },

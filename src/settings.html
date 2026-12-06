@@ -386,6 +386,20 @@
    <!-- TAB 5: DEVELOPER MODE -->
    <section class="tab" id="tab-dev">
     <div class="sec">
+     <div class="sec-title">کلید فعال‌سازی اعلان پرواز</div>
+     <div class="hint-faint">تا وقتی این کلید وارد نشده، دو بار کلیک روی آیکن اذان هیچ کاری نمی‌کند و آپشن کلاً خاموش است. بعد از وارد کردن کلید: دو بار کلیک روی همان آیکن (آیکن کنار «چقدر مانده تا اذان»)، یک پالس شیری‌رنگ با انیمیشن هواپیما را برای همهٔ سیستم‌های نصب‌شده می‌فرستد و متن ویجت هم مثل «اذان …» به «هواپیما آماده‌ی پرواز است!» تغییر می‌کند.</div>
+     <div class="row">
+      <div class="lbl">کلید توسعه‌دهنده</div>
+      <input type="password" id="devKey" class="w-220" placeholder="کلید مخصوص..." autocomplete="off">
+     </div>
+     <div class="status" id="flightKeyStatus"></div>
+     <div class="fx-wrap">
+      <button class="btn" id="testFlightBtn">تست اعلان پرواز</button>
+     </div>
+     <div class="status" id="testFlightStatus"></div>
+    </div>
+
+    <div class="sec">
      <div class="sec-title">تست هشدار اذان</div>
      <div class="hint-faint">همان سکانس واقعی: ویجت ۵ ثانیه با انیمیشن اذان روی همهٔ پنجره‌ها می‌آید و ثابت می‌ماند، بعد ۴٫۵ ثانیه پالس تمام‌صفحه (یک پالس، مکث، سپس چهار پالس پشت سر هم) و تا پایان پالس ویجت روی صفحه می‌ماند؛ بعد به لایهٔ عادی برمی‌گردد و انیمیشن اذان روی خود ویجت ۵ دقیقه ادامه دارد.</div>
      <div class="fx-wrap">
