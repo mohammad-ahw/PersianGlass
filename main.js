@@ -2513,6 +2513,7 @@ async function runAutoUpdateCheck({ manual = false } = {}) {
         appPath: app.getAppPath(),
         execPath: process.execPath,
         workDir: path.join(app.getPath('userData'), 'update-staging'),
+        logPath: path.join(app.getPath('userData'), 'logs', 'apply-update.log'),
       });
       updaterLog(`updater staged for ${res.remoteVersion}; quitting to apply & relaunch`);
       lastUpdateStatus = {

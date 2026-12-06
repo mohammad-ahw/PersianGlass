@@ -230,6 +230,7 @@ async function prepareAndLaunchUpdater(updateInfo, opts = {}) {
     portableExePath = process.env.PORTABLE_EXECUTABLE_FILE || '',
     pid = process.pid,
     workDir = path.join(os.tmpdir(), 'persian-glass-update'),
+    logPath = path.join(os.tmpdir(), 'persian-glass-update-apply.log'),
   } = opts;
 
   if (!updateInfo?.downloadUrl || !updateInfo?.assetKind) {
@@ -244,29 +245,35 @@ async function prepareAndLaunchUpdater(updateInfo, opts = {}) {
   await downloadFile(updateInfo.downloadUrl, downloadPath);
 
   const scriptPath = path.join(workDir, 'apply-update.ps1');
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
+  const logHead = `
+$ErrorActionPreference = 'Stop'
+$log = '${psEscape(logPath)}'
+function Write-UpdateLog($msg) { try { Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) $msg" } catch {} }
+`;
   let psScript = '';
 
   if (isPackaged && updateInfo.assetKind === 'exe') {
     const targetExe = portableExePath || execPath;
-    psScript = `
-$ErrorActionPreference = 'Stop'
-Wait-Process -Id ${Number(pid)} -Timeout 15 -ErrorAction SilentlyContinue
+    psScript = `${logHead}
+Write-UpdateLog 'apply: start, waiting for the app to exit'
+Wait-Process -Id ${Number(pid)} -Timeout 20 -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 $src = '${psEscape(downloadPath)}'
 $dst = '${psEscape(targetExe)}'
 $copied = $false
-for ($i = 0; $i -lt 15; $i++) {
+for ($i = 0; $i -lt 120; $i++) {
   try {
     Copy-Item -LiteralPath $src -Destination $dst -Force
     $copied = $true
     break
   } catch {
-    Start-Sleep -Milliseconds 400
+    Start-Sleep -Milliseconds 500
   }
 }
-if ($copied) {
-  Start-Process -FilePath $dst
-}
+Write-UpdateLog "apply: copied=$copied to $dst"
+# Always relaunch: on a failed copy the old build is still in place, so the widget is never lost.
+Start-Process -FilePath $dst
 Start-Sleep -Seconds 1
 Remove-Item -LiteralPath '${psEscape(workDir)}' -Recurse -Force -ErrorAction SilentlyContinue
 `;
@@ -306,9 +313,10 @@ Pop-Location
 `
       : '';
 
-    psScript = `
+    psScript = `${logHead}
 $ErrorActionPreference = 'SilentlyContinue'
-Wait-Process -Id ${Number(pid)} -Timeout 15 -ErrorAction SilentlyContinue
+Write-UpdateLog 'apply: start, waiting for the app to exit'
+Wait-Process -Id ${Number(pid)} -Timeout 20 -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 $src = '${psEscape(sourceRoot)}'
 $dst = '${psEscape(targetDir)}'
@@ -337,17 +345,34 @@ Remove-Item -LiteralPath '${psEscape(workDir)}' -Recurse -Force -ErrorAction Sil
   }
 
   fs.writeFileSync(scriptPath, psScript, 'utf8');
-  const child = spawn('powershell.exe', [
-    '-NoProfile',
-    '-ExecutionPolicy', 'Bypass',
-    '-WindowStyle', 'Hidden',
-    '-File', scriptPath,
-  ], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-  child.unref();
+
+  // The portable build runs under an SFX launcher that owns a Windows job object, and that job is
+  // torn down the moment the app exits: any normally spawned (even detached) child is killed with
+  // it before it can replace the exe. Creating the replacer through the WMI service hands it to a
+  // process outside the job, so it survives the app quitting.
+  const relaunch = `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${scriptPath}"`;
+  try {
+    execFileSync('powershell.exe', [
+      '-NoProfile',
+      '-ExecutionPolicy', 'Bypass',
+      '-Command',
+      `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${psEscape(relaunch)}' } | Out-Null`,
+    ], { windowsHide: true, timeout: 20000 });
+  } catch (err) {
+    // Fall back to a plain detached spawn; it fails on portable builds but works from a source
+    // checkout, and the script itself logs what it managed to do either way.
+    const child = spawn('powershell.exe', [
+      '-NoProfile',
+      '-ExecutionPolicy', 'Bypass',
+      '-WindowStyle', 'Hidden',
+      '-File', scriptPath,
+    ], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+  }
 
   return { ok: true, remoteVersion: updateInfo.remoteVersion };
 }
