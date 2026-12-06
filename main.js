@@ -31,6 +31,7 @@ const settingsSchema = require('./src/settings-schema');
 const settingsStore = require('./src/settings-store');
 const appearanceMath = require('./src/appearance');
 const updater = require('./src/updater');
+const broadcast = require('./src/broadcast');
 
 const APP_DISPLAY_NAME = 'Persian Glass Widget';
 const APP_USER_MODEL_ID = 'com.persian.glasswidget';
@@ -1440,6 +1441,53 @@ function showDesktopToast(title, body) {
   }
 }
 
+/**
+ * Appends a line to <userData>/logs/broadcast.log. The announcement stream runs in the background,
+ * so a dropped connection or a malformed message would otherwise leave no trace. Never throws.
+ */
+function broadcastLog(message) {
+  try {
+    const dir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'broadcast.log'), `${new Date().toISOString()} ${message}\n`, 'utf8');
+  } catch {}
+}
+
+/**
+ * Shows one manual announcement: always a desktop toast, plus the Azan-style pulse when requested.
+ * The pulse reuses the Azan elevation so the widget joins it above other windows, then drops back.
+ */
+function showAnnouncement(ann) {
+  broadcastLog(`showing: ${ann.title} — ${ann.body}`);
+  try {
+    showDesktopToast(ann.title, ann.body);
+  } catch (error) {
+    broadcastLog('toast failed :: ' + ((error && error.message) || error));
+  }
+  if (!ann.pulse) return;
+  try {
+    azanElevated = true;
+    elevateWidgetForAzan();
+    spawnFullscreenPulseOverlays('zuhr', ann.color || AZAN_COLORS.zuhr);
+    setTimeout(() => {
+      try { endAzanElevation(); } catch {}
+    }, LOGIC.AZAN_SEQ.pulseMs + 400);
+  } catch (error) {
+    broadcastLog('pulse failed :: ' + ((error && error.stack) || error));
+  }
+}
+
+function startBroadcastAnnouncements() {
+  const client = broadcast.createBroadcastClient({
+    statePath: path.join(app.getPath('userData'), 'broadcast-state.json'),
+    onAnnouncement: showAnnouncement,
+    log: broadcastLog,
+  });
+  client.start();
+  broadcastLog(`listening on ${client.topic}`);
+  return client;
+}
+
 function destroyPulseWindows() {
   for (const pw of pulseWins) {
     if (pw && !pw.isDestroyed()) pw.destroy();
@@ -1820,6 +1868,8 @@ app.whenReady().then(async () => {
     }, 1500);
   }
   scheduleWeatherInterval();
+
+  startBroadcastAnnouncements();
 
   if (settings.autoUpdate !== false) {
     setTimeout(() => { runAutoUpdateCheck({ manual: false }); }, 3500);
