@@ -452,7 +452,7 @@ function syncWorkStartInput() {
   const el = $('workStartTime');
   if (!el) return;
   el.disabled = curSettings.workAutoStart !== false;
-  el.title = el.disabled ? 'شروع خودکار: زمان بالا آمدن ویندوز منهای ۳ دقیقه' : 'ساعت شروع دستی';
+  el.title = el.disabled ? 'شروع خودکار: زمان لود شدن ویجت منهای ۳ دقیقه' : 'ساعت شروع دستی';
 }
 // Shows the start the main process actually detected, plus the fixed 9-hour end.
 async function refreshWorkSessionInfo() {
@@ -461,9 +461,8 @@ async function refreshWorkSessionInfo() {
   try {
     const r = await window.settingsApi.getWorkSession();
     if (!r?.ok) { el.textContent = ''; return; }
-    const src = r.auto ? 'خودکار' : 'دستی';
-    const boot = r.auto && Number.isFinite(r.boot) ? ` · بوت ویندوز ${fa(minToTime(r.boot))}` : '';
-    el.textContent = `شروع امروز (${src}): ${fa(minToTime(r.start))} — پایان: ${fa(minToTime(r.end))}${boot}`;
+    const src = r.auto ? 'خودکار · لود ویجت − ۳ دقیقه' : 'دستی';
+    el.textContent = `شروع امروز (${src}): ${fa(minToTime(r.start))} — پایان: ${fa(minToTime(r.end))}`;
   } catch { el.textContent = ''; }
 }
 $('workAutoStart').onchange = async e => {

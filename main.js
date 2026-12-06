@@ -422,16 +422,21 @@ function getCityClock(now = new Date()) {
   return calendar.cityClock(tz, now);
 }
 
+// Bumped whenever the automatic start is computed differently, so a start stored by an older
+// build is recomputed instead of keeping a wrong value for the rest of the day.
+const WORK_SESSION_VERSION = 2;
+
 /**
- * The workday does not start at a fixed clock time: it starts when this Windows session came up,
- * three minutes earlier (the user is already at the desk before the app appears). The value is
- * written to disk once per day, so closing and reopening the widget keeps the same start time.
+ * The workday does not start at a fixed clock time: it starts three minutes before the widget
+ * loads (the user is already at the desk before the app appears). The value is written to disk
+ * once per day, so closing and reopening the widget keeps the same start time.
  */
 function readWorkSession() {
   try {
     const { workSessionFile } = getDataPaths();
     const saved = JSON.parse(fs.readFileSync(workSessionFile, 'utf8'));
-    return saved && typeof saved.date === 'string' && Number.isFinite(Number(saved.start)) ? saved : null;
+    if (!saved || saved.v !== WORK_SESSION_VERSION) return null;
+    return typeof saved.date === 'string' && Number.isFinite(Number(saved.start)) ? saved : null;
   } catch {
     return null;
   }
@@ -445,34 +450,27 @@ function saveWorkSession(session) {
   } catch {}
 }
 
-/** Minute-of-day of the last boot, or null when the machine booted on an earlier day. */
-function bootMinuteOn(clock) {
-  try {
-    const boot = getCityClock(new Date(Date.now() - Math.max(0, os.uptime()) * 1000));
-    return boot.isoDate === clock.isoDate ? boot.min : null;
-  } catch {
-    return null;
-  }
-}
-
 function ensureWorkSession(clock = getCityClock(new Date())) {
   if (workSession && workSession.date === clock.isoDate) return workSession;
   const saved = readWorkSession();
   if (saved && saved.date === clock.isoDate) {
-    workSession = { date: saved.date, start: Math.max(0, Math.min(1439, Math.round(Number(saved.start)))) };
+    workSession = {
+      date: saved.date,
+      start: Math.max(0, Math.min(1439, Math.round(Number(saved.start)))),
+      v: WORK_SESSION_VERSION,
+    };
     return workSession;
   }
-  const bootMin = bootMinuteOn(clock);
-  // Boot − 3 minutes; a machine that has been up since yesterday falls back to the usual start.
-  let start = bootMin == null ? Number(settings?.workStart) : bootMin - 3;
-  if (!Number.isFinite(start)) start = 420;
-  workSession = { date: clock.isoDate, start: Math.max(0, Math.min(1439, Math.round(start))) };
+  // Widget load − 3 minutes: the clock is read on the first state push, while the window is still
+  // being prepared, so this is the moment the widget came up (not the moment Windows booted).
+  const start = Math.max(0, Math.min(1439, Math.round(clock.min - 3)));
+  workSession = { date: clock.isoDate, start, v: WORK_SESSION_VERSION };
   saveWorkSession(workSession);
   return workSession;
 }
 
 /**
- * Effective start/end of today. Start is automatic (Windows boot − 3 min, remembered for the day)
+ * Effective start/end of today. Start is automatic (widget load − 3 min, remembered for the day)
  * unless the user turns «workAutoStart» off, which falls back to the start time from settings.
  * The end is never configured: it is always exactly nine hours after the start.
  */
@@ -2160,8 +2158,8 @@ ipcMain.handle('work:session', e => {
     auto: settings?.workAutoStart !== false,
     start,
     end,
-    // The raw Windows boot minute (before the −3 adjustment), so the auto start can be checked.
-    boot: bootMinuteOn(clock),
+    // The detected start itself (widget load − 3 min) so the auto value can be checked.
+    detected: workSession?.start ?? null,
     date: clock.isoDate,
   };
 });
