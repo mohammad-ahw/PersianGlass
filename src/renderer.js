@@ -58,7 +58,6 @@ const S = {
   azanPreviewKey: '',
   workEndPulse: false,
   flightPulse: false,
-  flightArmed: false,
   curTemp: null,
   todayMin: null,
   todayMax: null,
@@ -1067,8 +1066,7 @@ function render() {
       $('az1').textContent = L.fmtRemain(rem);
       $('az2').textContent = `تا اذان ${azLabel}`;
     }
-    // Only when the developer key is set: the double-click shortcut is otherwise off entirely.
-    $('az').title = !azOn && S.flightArmed ? 'دو بار کلیک: اعلان پرواز' : '';
+    $('az').title = !azOn ? 'دو بار کلیک: اعلان پرواز' : '';
   } else {
     $('azl').classList.remove('on');
   }
@@ -1190,11 +1188,9 @@ document.addEventListener('visibilitychange', () => {
 
   wEl.addEventListener('mouseenter', () => setIgnore(false));
 
-  // Flight alarm: double-click the Azan countdown icon/row. The developer key (Developer settings)
-  // decides whether this does anything at all; main also refuses unarmed requests.
+  // Flight alarm: double-click the Azan countdown icon/row.
   $('az').addEventListener('dblclick', e => {
     e.stopPropagation();
-    if (!S.flightArmed) return;
     window.widgetApi?.flight();
   });
   document.addEventListener('pointermove', e => {

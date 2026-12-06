@@ -12,6 +12,6 @@ contextBridge.exposeInMainWorld('widgetApi', {
   openSettings: () => ipcRenderer.send('widget:open-settings'),
   toggleTodo: id => ipcRenderer.send('widget:toggle-todo', String(id || '')),
   setIgnoreMouse: ignore => ipcRenderer.send('widget:ignore-mouse', Boolean(ignore)),
-  // Flight alarm: double-click on the Azan icon (main ignores it unless the developer key is set).
+  // Flight alarm: double-click on the Azan icon triggers the flight sequence.
   flight: () => ipcRenderer.send('widget:flight'),
 });

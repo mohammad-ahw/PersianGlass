@@ -55,16 +55,9 @@ const AZAN_LABELS = { sobh: 'صبح', zuhr: 'ظهر', maghrib: 'مغرب' };
 // Work-end reminder: same sequence as the Azan alarm, painted green.
 const WORK_END_COLOR = '#6fe3a0';
 const WORK_END_LABEL = 'پایان ساعت کاری';
-// Flight alarm: a milk-white pulse with a plane animation, sent to every running copy. The
-// double-click shortcut on the Azan icon stays dead until this key is typed in Developer mode.
-const DEV_UNLOCK_KEY = 'MH-FLIGHT-9f4c';
+// Flight alarm: a milk-white pulse with a plane animation, sent to every running copy.
 const FLIGHT_COLOR = '#f6f9ff';
 const FLIGHT_TEXT = 'هواپیما آماده‌ی پرواز است!';
-
-/** The flight option exists only after the developer key is entered in Developer settings. */
-function isFlightArmed() {
-  return Boolean(settings && String(settings.devKey || '').trim() === DEV_UNLOCK_KEY);
-}
 
 /** The configured pulse/azan colour of one prayer, falling back to its default. */
 function azanColorFor(key) {
@@ -376,13 +369,11 @@ function getPublicSettings() {
   }
   // Secrets are write-only: the settings page learns whether one is stored, never its value.
   const {
-    googleClientSecretEnc, googleOAuthEnc, googleIcsUrlEnc, gmailAppPasswordEnc, msOAuthEnc, devKey,
+    googleClientSecretEnc, googleOAuthEnc, googleIcsUrlEnc, gmailAppPasswordEnc, msOAuthEnc,
     ...publicSettings
   } = settings;
   return {
     ...publicSettings,
-    // The developer key itself never leaves the main process; the page only learns whether it is set.
-    flightArmed: isFlightArmed(),
     safeStorageAvailable: safeStorage.isEncryptionAvailable(),
     secretFlags: {
       googleClientSecret: Boolean(googleClientSecretEnc),
@@ -617,9 +608,8 @@ function buildStatePayload(now = new Date()) {
     azanPreviewKey: Date.now() < azanPreviewUntil ? azanPreviewKey : '',
     // Green work-end look: the widget keeps its Azan animation in green for 5 minutes.
     workEndPulse: Date.now() < workEndPulseUntil,
-    // Milk-white flight look on the widget, plus whether the double-click shortcut is unlocked.
+    // Milk-white flight look on the widget.
     flightPulse: Date.now() < flightPulseUntil,
-    flightArmed: isFlightArmed(),
     // The settings page lets each prayer pick its colour; the renderer paints its own animation
     // with the same value the pulse overlay uses.
     azanColors: settings ? { ...(settings.azanColors || AZAN_COLORS) } : { ...AZAN_COLORS },
@@ -1560,7 +1550,6 @@ function playFlightSequence() {
  * remembered so the stream echo does not play it a second time.
  */
 async function triggerFlight() {
-  const armed = isFlightArmed();
   playFlightSequence();
   let id = '';
   try {
@@ -1576,7 +1565,7 @@ async function triggerFlight() {
   } catch (error) {
     broadcastLog('flight publish failed :: ' + ((error && error.message) || error));
   }
-  return { armed, id };
+  return { id };
 }
 
 function destroyPulseWindows() {
@@ -2127,10 +2116,6 @@ ipcMain.on('widget:toggle-todo', async (e, todoId) => {
 
 ipcMain.on('widget:flight', e => {
   if (!isTrustedSender(e, ['widget.html'])) return;
-  if (!isFlightArmed()) {
-    broadcastLog('flight ignored: developer key is not set');
-    return;
-  }
   triggerFlight().catch(error => broadcastLog('flight failed :: ' + ((error && error.message) || error)));
 });
 
@@ -2367,7 +2352,7 @@ ipcMain.handle('dev:azan-test', (e, requestedKey) => {
 ipcMain.handle('dev:flight-test', async e => {
   if (!isTrustedSender(e, ['settings.html']) || !settings) return { ok: false };
   const res = await triggerFlight();
-  return { ok: true, armed: res.armed, id: res.id };
+  return { ok: true, id: res.id };
 });
 
 ipcMain.handle('dev:azan-stop', e => {
