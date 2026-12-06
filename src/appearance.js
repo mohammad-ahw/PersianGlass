@@ -59,7 +59,6 @@
     const src = s || {};
     const opacityPct = clamp(src.glassOpacity, 0, 88, 28);
     const opNorm = opacityPct / 100;
-    const frostScale = Math.min(1, opNorm / 0.12);
     const borderPct = clamp(src.glassBorderAlpha, 0, 65, 22);
     const borderAlpha = borderPct / 100;
     const sheenOn = src.glassSheen === false ? 0 : 1;
@@ -73,8 +72,6 @@
       vars: {
         '--glass-alpha': opNorm.toFixed(2),
         '--hs-alpha': scrimAlpha.toFixed(2),
-        '--frost-top': (frostScale * (0.06 + opNorm * 0.14)).toFixed(3),
-        '--frost-mid': (frostScale * (0.015 + opNorm * 0.045)).toFixed(3),
         '--border-alpha': borderAlpha.toFixed(2),
         '--border-rgb': '255,255,255',
         '--sheen-on': sheenOn ? '1' : '0',

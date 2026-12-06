@@ -19,7 +19,7 @@ test('settings-schema: every declared uiId exists in settings.html', () => {
 test('settings-schema: defaults, sanitizePatch, and payloadFor work correctly', () => {
   const def = schema.defaults();
   assert.equal(def.autoUpdate, true);
-  assert.equal(def.glassBackdropMode, 'liquid');
+  assert.equal(def.glassOpacity, 28);
 
   const patched = schema.sanitizePatch({
     widgetWidth: 9999,
@@ -36,7 +36,7 @@ test('settings-schema: defaults, sanitizePatch, and payloadFor work correctly', 
   assert.equal(patched.unknownKey, undefined);
 
   const payload = schema.payloadFor(def);
-  assert.equal(payload.glassBlur, false);
+  assert.equal(payload.glassBlur, undefined);
   assert.equal(payload.googleClientSecretEnc, undefined);
   assert.equal(payload.autoUpdate, undefined);
 });
@@ -44,13 +44,23 @@ test('settings-schema: defaults, sanitizePatch, and payloadFor work correctly', 
 test('settings-schema: migrateSettings upgrades legacy schema < 13', () => {
   const migrated = schema.migrateSettings({
     schemaVersion: 10,
+    widgetWidth: 256,
     glassBackdropMode: 'matte',
     glassTone: 'dark',
     offsetSobh: 3,
   });
   assert.equal(migrated.schemaVersion, schema.SCHEMA_VERSION);
-  assert.equal(migrated.glassBlur, true);
-  assert.equal(migrated.glassBackdropMode, 'matte');
+  assert.equal(migrated.glassBlur, undefined);
+  assert.equal(migrated.glassBackdropMode, undefined);
+  assert.equal(migrated.widgetWidth, schema.SCHEMA.widgetWidth.default);
   assert.equal(migrated.glassTone, undefined);
   assert.equal(migrated.azanOffsets.sobh, 3);
+  assert.equal(migrated.widgetWidth, 288);
+});
+
+test('settings-schema: migrateSettings trims the schema 16 default width', () => {
+  const migrated = schema.migrateSettings({ schemaVersion: 16, widgetWidth: 320 });
+  assert.equal(migrated.widgetWidth, schema.SCHEMA.widgetWidth.default);
+  // A width the user chose by hand is kept.
+  assert.equal(schema.migrateSettings({ schemaVersion: 16, widgetWidth: 390 }).widgetWidth, 390);
 });

@@ -9,7 +9,7 @@
  * test/settings-schema.test.js fails if the UI, the payload and this table drift apart.
  */
 
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 17;
 
 /**
  * type:     'bool' | 'num' | 'enum' | 'str' | 'obj' | 'arr' | 'secret'
@@ -22,10 +22,8 @@ const SCHEMA_VERSION = 15;
  */
 const SCHEMA = {
   // ---- appearance / glass layer ----
-  glassBlur: { type: 'bool', default: false, uiId: 'glassBlur', consumer: 'renderer' },
-  glassBackdropMode: { type: 'enum', values: ['matte', 'liquid'], default: 'liquid', uiId: 'glassBackdropMode', consumer: 'renderer' },
-  glassBlurStrength: { type: 'num', min: 3, max: 100, default: 40, uiId: 'glassBlurStrength', consumer: 'renderer' },
-  glassLiquidStrength: { type: 'num', min: 3, max: 100, default: 45, uiId: 'glassLiquidStrength', consumer: 'renderer' },
+  // The matte/liquid backdrop, its on/off switch and its strength sliders are gone: the card
+  // paints one fixed glass recipe, the same one the settings panel uses.
   glassOpacity: { type: 'num', min: 0, max: 88, default: 28, uiId: 'glassOpacity', consumer: 'renderer' },
   glassBorderAlpha: { type: 'num', min: 0, max: 65, default: 22, uiId: 'glassBorderAlpha', consumer: 'renderer' },
   glassSheen: { type: 'bool', default: true, uiId: 'glassSheen', consumer: 'renderer' },
@@ -39,7 +37,7 @@ const SCHEMA = {
   fontScale: { type: 'num', min: 85, max: 115, default: 100, uiId: 'fontScale', consumer: 'renderer' },
 
   // ---- layout ----
-  widgetWidth: { type: 'num', min: 220, max: 460, default: 256, uiId: 'widgetWidth', consumer: 'renderer' },
+  widgetWidth: { type: 'num', min: 220, max: 460, default: 288, uiId: 'widgetWidth', consumer: 'renderer' },
   layoutMode: { type: 'enum', values: ['standard', 'wide', 'strip'], default: 'standard', uiId: 'presetGrid', consumer: 'renderer' },
   paddingPx: { type: 'num', min: 8, max: 24, default: 15, uiId: 'paddingPx', consumer: 'renderer' },
   cornerRadius: { type: 'num', min: 10, max: 28, default: 22, uiId: 'cornerRadius', consumer: 'renderer' },
@@ -224,9 +222,9 @@ function normalizeAzanColors(src, base) {
 }
 
 /**
- * Pure legacy migration. Only files written before schema 13 are reinterpreted: the retired
- * 'acrylic' / 'none' pairs collapse into glassBlur + a matte/liquid mode, while a saved
- * 'matte' choice survives every later load untouched.
+ * Pure legacy migration. Only files written before schema 13 are reinterpreted, and the retired
+ * 'acrylic' / 'matte' / 'none' backdrop fields are dropped: the glass look is fixed now, so they
+ * are not written back to settings.json on every load.
  */
 function migrateSettings(parsed, baseDefaults) {
   const src = isPlainObject(parsed) ? parsed : {};
@@ -235,27 +233,19 @@ function migrateSettings(parsed, baseDefaults) {
   const version = Number(src.schemaVersion) || 0;
 
   if (version < 13) {
-    const legacyMode = src.glassBackdropMode;
-    const legacyAcrylic = legacyMode === 'acrylic' || legacyMode === 'liquid' || legacyMode === 'glass';
-    if (legacyMode === 'matte') {
-      out.glassBlur = true;
-      out.glassBackdropMode = 'matte';
-    } else if (legacyAcrylic) {
-      out.glassBlur = true;
-      out.glassBackdropMode = 'liquid';
-    } else if (legacyMode === 'none' || legacyMode === undefined) {
-      out.glassBackdropMode = 'liquid';
-      out.glassBlur = src.glassBlur === true;
-    }
-    if (typeof src.glassBlur === 'boolean') out.glassBlur = src.glassBlur;
     out.lockPosition = src.lockPosition !== undefined ? Boolean(src.lockPosition) : true;
     if (typeof src.azanScreenPulse !== 'boolean') out.azanScreenPulse = true;
   }
 
-  if (out.glassBackdropMode !== 'matte' && out.glassBackdropMode !== 'liquid') {
-    out.glassBackdropMode = SCHEMA.glassBackdropMode.default;
-  }
-  out.glassBlur = Boolean(out.glassBlur);
+  delete out.glassBlur;
+  delete out.glassBlurStrength;
+  delete out.glassLiquidStrength;
+  delete out.glassBackdropMode;
+  // Schema 16 left the card default at 256 (the work counter and the weather line wrapped) and
+  // schema 17 trims it to 288 because 320 was too wide on the desktop. Each step only follows the
+  // default the previous schema shipped, so a width the user picks by hand is never overwritten.
+  if (version < 16 && out.widgetWidth === 256) out.widgetWidth = SCHEMA.widgetWidth.default;
+  if (version < 17 && out.widgetWidth === 320) out.widgetWidth = SCHEMA.widgetWidth.default;
   if (!validSectionOrder(out.sectionOrder)) out.sectionOrder = DEFAULT_SECTION_ORDER.slice();
   out.sectionsEnabled = { ...defaultsObj.sectionsEnabled, ...(isPlainObject(src.sectionsEnabled) ? src.sectionsEnabled : {}) };
   out.azanOffsets = normalizeAzanOffsets(

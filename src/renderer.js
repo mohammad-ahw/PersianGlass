@@ -74,15 +74,11 @@ const S = {
   calendarCells: [],
   hourly: [],
   days: [],
-  widgetWidth: 256,
+  widgetWidth: 288,
   layoutMode: 'standard',
   paddingPx: 15,
   cornerRadius: 22,
   scroll: false,
-  glassBlur: false,
-  glassBackdropMode: 'liquid',
-  glassBlurStrength: 40,
-  glassLiquidStrength: 45,
   windowsAccent: null,
   glassOpacity: 28,
   glassBorderAlpha: 22,
@@ -192,12 +188,20 @@ function scheduleResize() {
   resizeTimer = setTimeout(sendResizeNow, 80);
 }
 
-let activePanelAnim = 0;
-let activePanelFallback = 0;
+// One animation slot per panel: a shared slot let a second panel's animation cancel the first,
+// which left the calendar open forever when the idle timer closed both panels at once.
+const panelAnims = new WeakMap();
+
+function cancelPanelAnim(p) {
+  const st = panelAnims.get(p);
+  if (!st) return;
+  if (st.anim) cancelAnimationFrame(st.anim);
+  if (st.fallback) clearTimeout(st.fallback);
+  panelAnims.delete(p);
+}
 
 function finishTogglePanel(p, opened, prevScroll) {
-  if (activePanelAnim) { cancelAnimationFrame(activePanelAnim); activePanelAnim = 0; }
-  if (activePanelFallback) { clearTimeout(activePanelFallback); activePanelFallback = 0; }
+  cancelPanelAnim(p);
   p.style.height = '';
   p.style.overflow = '';
   if (!opened) p.classList.remove('o');
@@ -206,14 +210,7 @@ function finishTogglePanel(p, opened, prevScroll) {
 }
 
 function animateTogglePanel(b, p, opened) {
-  if (activePanelAnim) {
-    cancelAnimationFrame(activePanelAnim);
-    activePanelAnim = 0;
-  }
-  if (activePanelFallback) {
-    clearTimeout(activePanelFallback);
-    activePanelFallback = 0;
-  }
+  cancelPanelAnim(p);
   const wEl = $('w');
   const prevScroll = wEl.classList.contains('is-scroll');
   if (prevScroll) wEl.classList.remove('is-scroll');
@@ -252,13 +249,16 @@ function animateTogglePanel(b, p, opened) {
     window.widgetApi?.resize({ width: w, height: curCardH });
 
     if (rawT < 1) {
-      activePanelAnim = requestAnimationFrame(step);
+      const st = panelAnims.get(p);
+      if (st) st.anim = requestAnimationFrame(step);
     } else {
       finishTogglePanel(p, opened, prevScroll);
     }
   };
-  activePanelAnim = requestAnimationFrame(step);
-  activePanelFallback = setTimeout(() => finishTogglePanel(p, opened, prevScroll), duration + 70);
+  panelAnims.set(p, {
+    anim: requestAnimationFrame(step),
+    fallback: setTimeout(() => finishTogglePanel(p, opened, prevScroll), duration + 70),
+  });
 }
 
 const tog = (b, p) => {
@@ -276,10 +276,21 @@ const bump = () => {
   clearTimeout(idleT);
   if (!S.idleMs || S.idleMs <= 0) return;
   idleT = setTimeout(() => {
-    [['b1', 'p1'], ['b2', 'p2']].forEach(([b, p]) => {
-      if ($(p).classList.contains('o')) animateTogglePanel($(b), $(p), false);
+    // Collapse every open panel first and resize once: animating them one by one fought over the
+    // card height (and each new animation cancelled the previous one).
+    let collapsed = false;
+    for (const [b, p] of [['b1', 'p1'], ['b2', 'p2']]) {
+      const panelEl = $(p);
+      if (panelEl.classList.contains('o')) {
+        cancelPanelAnim(panelEl);
+        panelEl.classList.remove('o');
+        panelEl.style.height = '';
+        panelEl.style.overflow = '';
+        collapsed = true;
+      }
       $(b).setAttribute('aria-expanded', 'false');
-    });
+    }
+    if (collapsed) sendResizeNow();
     if (calMonthOffset !== 0) {
       calMonthOffset = 0;
       window.widgetApi?.setCalendarOffset?.(0);
@@ -314,38 +325,13 @@ $('cm').onclick = e => {
   }
 };
 
-let cachedWallDataUrl = '';
 const appearanceApi = window.WidgetAppearance || null;
-const liquidGlassCtrl = window.LiquidGlass && $('wallHost')
-  ? window.LiquidGlass.apply($('wallHost'), { mode: 'glass', amount: 3 })
-  : null;
-
-function applyWallpaperLayer() {
-  const wallHost = $('wallHost');
-  if (!wallHost) return;
-  if (!S.glassBlur) {
-    wallHost.style.setProperty('--wall-img', 'none');
-    return;
-  }
-  if (S.wallDataUrl) cachedWallDataUrl = S.wallDataUrl;
-  if (cachedWallDataUrl) {
-    wallHost.style.setProperty('--wall-img', `url("${cachedWallDataUrl}")`);
-  }
-  const m = S.wallMetrics;
-  if (m && m.scaledW > 0 && m.scaledH > 0) {
-    wallHost.style.setProperty('--wall-size', `${Math.round(m.scaledW)}px ${Math.round(m.scaledH)}px`);
-    wallHost.style.setProperty('--wall-x', `${Math.round(-(m.cropX + m.offsetX))}px`);
-    wallHost.style.setProperty('--wall-y', `${Math.round(-(m.cropY + m.offsetY))}px`);
-  }
-}
 
 function applyThemeVars() {
   const root = document.documentElement;
   const wEl = $('w');
-  const wPx = Math.max(220, Math.min(460, Number(S.widgetWidth) || 256));
-  const useLiquid = Boolean(S.glassBlur);
+  const wPx = Math.max(220, Math.min(460, Number(S.widgetWidth) || 288));
   const rPx = Math.max(10, Math.min(28, Number(S.cornerRadius) || 22));
-  const padPx = 56;
   const innerPad = Math.max(7, Math.min(26, Number(S.paddingPx) || 15));
 
   let fontStack = `'Vazirmatn', Tahoma, sans-serif`;
@@ -359,19 +345,8 @@ function applyThemeVars() {
   const opNorm = appearanceApi
     ? appearanceApi.computeAppearance(S).info.opacityPct / 100
     : Math.max(0, Math.min(0.88, (S.glassOpacity ?? 28) / 100));
-  const fxMode = S.glassBackdropMode === 'matte' ? 'matte' : 'glass';
-  const mattePct = Math.max(3, Math.min(100, Number(S.glassBlurStrength ?? 40)));
-  const glassPct = Math.max(3, Math.min(100, Number(S.glassLiquidStrength ?? 45)));
-
-  if (liquidGlassCtrl) {
-    liquidGlassCtrl.setAmounts(mattePct, glassPct);
-    liquidGlassCtrl.setMode(fxMode);
-    liquidGlassCtrl.setEnabled(useLiquid);
-  }
-
   root.style.setProperty('--card-w', `${wPx}px`);
   root.style.setProperty('--card-r', `${rPx}px`);
-  root.style.setProperty('--body-pad', `${padPx}px`);
   root.style.setProperty('--pad', `${innerPad}px`);
   // Glass values (opacity, border alpha, sheen, adaptive scrim) come from one pure module so
   // the CSS contract and the tests can never drift from what the widget actually applies.
@@ -380,7 +355,9 @@ function applyThemeVars() {
   root.style.setProperty('--font-family', fontStack);
   root.style.setProperty('--fs', fs.toFixed(2));
 
-  if (S.windowsAccent?.glassRgb) root.style.setProperty('--accent-glass-rgb', S.windowsAccent.glassRgb);
+  // The settings panel glows with the Windows accent over the acrylic; the widget uses the same
+  // accent so both read as one material.
+  if (S.windowsAccent?.accentRgb) root.style.setProperty('--accent-rgb', S.windowsAccent.accentRgb);
   if (S.windowsAccent?.softHex) root.style.setProperty('--accent-soft', S.windowsAccent.softHex);
 
   const sa = S.shadowMode === 'strong' ? 0.36 : S.shadowMode === 'none' ? 0 : 0.20;
@@ -394,13 +371,11 @@ function applyThemeVars() {
     : (S.windowsAccent?.wallLuminance ?? 0.12) > 0.38 && opNorm < 0.50;
   wEl.classList.toggle('high-scrim', needsDarkScrim);
 
-  wEl.classList.toggle('is-liquid', useLiquid);
   wEl.classList.toggle('is-scroll', Boolean(S.scroll));
   wEl.classList.toggle('no-shadow', S.shadowMode === 'none');
   wEl.classList.toggle('no-sheen', S.glassSheen === false);
   wEl.classList.toggle('layout-wide', S.layoutMode === 'wide');
   wEl.classList.toggle('layout-strip', S.layoutMode === 'strip');
-  applyWallpaperLayer();
 
   const effectiveFx = S.fxMode || (S.enableAnimations ? 'full' : 'tint');
   document.body.classList.toggle('fx-subtle', effectiveFx === 'subtle');
@@ -1178,10 +1153,6 @@ if (window.widgetApi) {
     Object.assign(S, payload);
     render();
     scheduleResize();
-  });
-  window.widgetApi.onWallPos?.(metrics => {
-    S.wallMetrics = metrics;
-    applyWallpaperLayer();
   });
   window.widgetApi.onPaused(paused => {
     hostPaused = Boolean(paused);

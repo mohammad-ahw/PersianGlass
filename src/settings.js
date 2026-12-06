@@ -122,7 +122,7 @@ const SIZE_PRESETS = {
     showTempBox: true, showDividers: true, showGregorianDate: false, showHourlyForecast: false, showAzanClock: false, maxTodosShown: 2,
   },
   standard: {
-    layoutMode: 'standard', widgetWidth: 256, paddingPx: 15, fontScale: 100, tempBoxStyle: 'glass',
+    layoutMode: 'standard', widgetWidth: 288, paddingPx: 15, fontScale: 100, tempBoxStyle: 'glass',
     showTempBox: true, showDividers: true, showGregorianDate: true, showAqi: true, showHourlyForecast: true,
     showDailyForecast: true, showAzanClock: true, showWorkCounter: true, maxTodosShown: 4,
   },
@@ -140,14 +140,14 @@ const SIZE_PRESETS = {
 };
 
 function syncPresetHighlight() {
-  const w = Number(curSettings.widgetWidth) || 256;
+  const w = Number(curSettings.widgetWidth) || 288;
   const lm = curSettings.layoutMode || 'standard';
   const p = Number(curSettings.paddingPx ?? 15);
   let active = '';
   if (lm === 'strip') active = 'strip';
   else if (lm === 'wide') active = 'wide';
   else if (w <= 240 && p <= 12) active = 'compact';
-  else if (w >= 246 && w <= 270) active = 'standard';
+  else if (w >= 272 && w <= 306) active = 'standard';
   document.querySelectorAll('#presetGrid .preset-card').forEach(b => {
     b.classList.toggle('active', b.dataset.preset === active);
   });
@@ -182,14 +182,9 @@ $('presetGrid').onclick = async e => {
 
 function syncAppearanceControls() {
   const fMode = curSettings.fontMode || 'vazirmatn';
-  const fxOn = Boolean(curSettings.glassBlur);
-  const fxType = curSettings.glassBackdropMode === 'matte' ? 'matte' : 'liquid';
   $('rowCustomFont').classList.toggle('is-hidden', fMode !== 'custom');
-  $('rowEffectType').classList.toggle('is-hidden', !fxOn);
-  // Opacity stays available in every mode, including with the backdrop effect switched on.
+  // The glass recipe is fixed (same as the settings panel), so only the opacity slider is left.
   $('rowGlassOpacity').classList.remove('is-hidden');
-  $('rowBlurStrength').classList.toggle('is-hidden', !fxOn || fxType !== 'matte');
-  $('rowLiquidStrength').classList.toggle('is-hidden', !fxOn || fxType !== 'liquid');
   if ($('contrastApplied')) {
     const info = appearanceApi
       ? appearanceApi.computeAppearance(curSettings).info
@@ -351,7 +346,7 @@ async function loadAll() {
   applyWindowAccent(curSettings.windowsAccent);
 
   const sliders = [
-    ['glassBlurStrength', '٪'], ['glassLiquidStrength', '٪'], ['glassOpacity', '٪'],
+    ['glassOpacity', '٪'],
     ['glassBorderAlpha', '٪'], ['fontScale', '٪'], ['widgetWidth', 'px'], ['paddingPx', 'px'], ['cornerRadius', 'px'],
   ];
   for (const [id, suf] of sliders) {
@@ -361,7 +356,6 @@ async function loadAll() {
     bindSlider(id, suf);
   }
 
-  setSegValue('glassBackdropMode', curSettings.glassBackdropMode === 'matte' ? 'matte' : 'liquid');
   setSegValue('tempBoxStyle', curSettings.tempBoxStyle || (curSettings.showTempBox ? 'glass' : 'none'));
   setSegValue('fontMode', curSettings.fontMode || 'vazirmatn');
   setSegValue('shadowMode', curSettings.shadowMode || 'soft');
@@ -375,7 +369,7 @@ async function loadAll() {
   populateSystemFonts();
   populateDisplays(curSettings.displays);
 
-  ['glassBlur', 'glassSheen', 'adaptiveContrast', 'showAqi', 'showGregorianDate', 'showHourlyForecast', 'showDailyForecast', 'showAzanClock',
+  ['glassSheen', 'adaptiveContrast', 'showAqi', 'showGregorianDate', 'showHourlyForecast', 'showDailyForecast', 'showAzanClock',
    'showDividers', 'showGearIcon', 'showWorkCounter', 'notifyAzanEnabled', 'notifyBeforeAzan',
    'azanScreenPulse', 'syncMsToDo', 'syncOneDriveCloud', 'showDoneTodos', 'lockPosition', 'startWithWindows', 'autoUpdate'].forEach(id => {
     if ($(id)) $(id).checked = Boolean(curSettings[id]);
@@ -440,13 +434,13 @@ $('refreshWeatherBtn')?.addEventListener('click', async () => {
 ['refreshMinutes', 'idleMs', 'maxTodosShown'].forEach(id => {
   $(id).onchange = e => savePatch({ [id]: +e.target.value });
 });
-['glassBlur', 'glassSheen', 'adaptiveContrast', 'showAqi', 'showGregorianDate', 'showHourlyForecast', 'showDailyForecast',
+['glassSheen', 'adaptiveContrast', 'showAqi', 'showGregorianDate', 'showHourlyForecast', 'showDailyForecast',
  'showAzanClock', 'showDividers', 'showGearIcon', 'showWorkCounter', 'notifyAzanEnabled',
  'notifyBeforeAzan', 'azanScreenPulse', 'syncMsToDo', 'syncOneDriveCloud', 'showDoneTodos',
  'lockPosition', 'startWithWindows', 'autoUpdate'].forEach(id => {
   $(id).onchange = async e => {
     curSettings = await savePatch({ [id]: e.target.checked });
-    if (id === 'glassBlur' || id === 'glassSheen' || id === 'adaptiveContrast') syncAppearanceControls();
+    if (id === 'glassSheen' || id === 'adaptiveContrast') syncAppearanceControls();
   };
 });
 

@@ -80,7 +80,9 @@ const WEATHER_PREVIEWS = {
 const CORNER_MARGIN = 12;
 
 function getShadowPad() {
-  return 56;
+  // The widget window *is* the card now: Windows paints its native acrylic material inside the
+  // whole window, so there is no transparent margin left for a CSS drop shadow or halo.
+  return 0;
 }
 
 let mainWin = null;
@@ -114,7 +116,8 @@ let azanSeqTimer1 = null;
 let azanSeqTimer2 = null;
 let azanSeqTimer3 = null;
 let azanRaiseTimer = null;
-let lastCardWidth = 256;
+let lastCardWidth = 288;
+let widgetRegionTimer = null;
 let lastCardHeight = 200;
 let lastNeedsScroll = false;
 let lastFullscreenBusy = false;
@@ -131,8 +134,6 @@ let lastWorkEndKey = '';
 let weatherPreviewMode = '';
 let lastWallSampleKey = '';
 let cachedWallAccent = null;
-let cachedWallBackdrop = null;
-let lastSentWallKey = '';
 
 // Cached Azan schedule for (cityIsoDate + coords + tz + method + offsets)
 let cachedAzan = {
@@ -254,57 +255,11 @@ function getWindowsAccentInfo() {
     hex: `#${hex2(r)}${hex2(g)}${hex2(b)}`,
     softHex: `#${hex2(sr)}${hex2(sg)}${hex2(sb)}`,
     softRgb: `${sr}, ${sg}, ${sb}`,
+    accentRgb: `${accentRgb[0]}, ${accentRgb[1]}, ${accentRgb[2]}`,
     glassRgb: `${gr}, ${gg}, ${gb}`,
     wallLuminance: sample.wallLuminance,
     accentBgr: ((gb & 0xff) << 16) | ((gg & 0xff) << 8) | (gr & 0xff),
   };
-}
-
-function getWallpaperBackdrop(bounds = null) {
-  const b = bounds || (mainWin && !mainWin.isDestroyed() ? mainWin.getBounds() : null);
-  const disp = b ? screen.getDisplayMatching(b) : getTargetDisplay();
-  const db = disp.bounds;
-  const pad = getShadowPad();
-  const cardX = b ? b.x + pad : db.x + db.width - 256 - CORNER_MARGIN;
-  const cardY = b ? b.y + pad : db.y + CORNER_MARGIN;
-  const offsetX = cardX - db.x;
-  const offsetY = cardY - db.y;
-
-  try {
-    const tw = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Themes', 'TranscodedWallpaper');
-    if (fs.existsSync(tw)) {
-      const st = fs.statSync(tw);
-      const wallKey = `${st.mtimeMs}|${disp.id}|${db.width}x${db.height}`;
-      if (!cachedWallBackdrop || cachedWallBackdrop.wallKey !== wallKey) {
-        const img = nativeImage.createFromPath(tw);
-        if (!img.isEmpty()) {
-          const sz = img.getSize();
-          const scale = Math.max(db.width / Math.max(1, sz.width), db.height / Math.max(1, sz.height));
-          const scaledW = Math.max(1, Math.round(sz.width * scale));
-          const scaledH = Math.max(1, Math.round(sz.height * scale));
-          const cropX = Math.max(0, (scaledW - db.width) / 2);
-          const cropY = Math.max(0, (scaledH - db.height) / 2);
-          const dataUrl = 'data:image/jpeg;base64,' + img.resize({ width: scaledW, height: scaledH }).toJPEG(88).toString('base64');
-          cachedWallBackdrop = { wallKey, dataUrl, scaledW, scaledH, cropX, cropY };
-        }
-      }
-      if (cachedWallBackdrop) {
-        return {
-          wallKey: cachedWallBackdrop.wallKey,
-          dataUrl: cachedWallBackdrop.dataUrl,
-          metrics: {
-            offsetX,
-            offsetY,
-            scaledW: cachedWallBackdrop.scaledW,
-            scaledH: cachedWallBackdrop.scaledH,
-            cropX: cachedWallBackdrop.cropX,
-            cropY: cachedWallBackdrop.cropY,
-          },
-        };
-      }
-    }
-  } catch {}
-  return { wallKey: '', dataUrl: '', metrics: null };
 }
 
 function getLoginItemOpenAtLogin() {
@@ -648,15 +603,6 @@ function buildStatePayload(now = new Date()) {
     // The settings page lets each prayer pick its colour; the renderer paints its own animation
     // with the same value the pulse overlay uses.
     azanColors: settings ? { ...(settings.azanColors || AZAN_COLORS) } : { ...AZAN_COLORS },
-    ...(settings.glassBlur ? (() => {
-      const wb = getWallpaperBackdrop();
-      const res = { wallMetrics: wb.metrics };
-      if (wb.wallKey && wb.wallKey !== lastSentWallKey && wb.dataUrl) {
-        lastSentWallKey = wb.wallKey;
-        res.wallDataUrl = wb.dataUrl;
-      }
-      return res;
-    })() : {}),
     windowsAccent: getWindowsAccentInfo(),
     googleEvents: googleState.events,
     googleUnreadCount: googleState.unreadCount,
@@ -672,7 +618,55 @@ function pushState() {
 
 function applyWindowGlass() {
   if (!mainWin || mainWin.isDestroyed()) return;
-  winGlass.applyNativeGlass(mainWin, { mode: 'none' });
+  // Same material as the settings panel: Windows' own acrylic (not a CSS tint), so the widget
+  // blurs the desktop behind it exactly like a Windows flyout.
+  const accent = getWindowsAccentInfo();
+  winGlass.applyNativeGlass(mainWin, {
+    mode: 'acrylic',
+    cornerMode: 'round',
+    tone: 'neutral',
+    accentBgr: accent.accentBgr,
+    useSystemMaterial: true,
+  });
+  applyWidgetRegionNow();
+}
+
+/**
+ * Cuts the acrylic window down to the card's rounded rectangle, so the glass follows the corner
+ * radius from the settings instead of showing a square sheet behind the card.
+ */
+function applyWidgetRegionNow() {
+  clearTimeout(widgetRegionTimer);
+  widgetRegionTimer = null;
+  if (!mainWin || mainWin.isDestroyed()) return;
+  const disp = screen.getDisplayMatching(mainWin.getBounds());
+  winGlass.applyRoundedRegion(
+    mainWin,
+    lastCardWidth,
+    lastCardHeight,
+    Number(settings?.cornerRadius) || 22,
+    disp.scaleFactor || 1
+  );
+}
+
+// Resolves once the renderer reports the size it actually rendered. The window is created with a
+// guessed height, then the card's real content height arrives from the renderer; resizing after
+// the window is already visible made the card snap open on every launch (the lower half looked
+// like it cracked open). Bounds are applied while it is still hidden instead.
+let firstWidgetSizeResolve = null;
+function waitForFirstWidgetSize(timeoutMs = 400) {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (firstWidgetSizeResolve === finish) firstWidgetSizeResolve = null;
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    firstWidgetSizeResolve = finish;
+  });
 }
 
 function reanchorWindow(cardW = lastCardWidth, cardH = lastCardHeight) {
@@ -709,10 +703,10 @@ function reanchorWindow(cardW = lastCardWidth, cardH = lastCardHeight) {
   if (Math.abs(b.x - nextBounds.x) >= 1 || Math.abs(b.y - nextBounds.y) >= 1
       || Math.abs(b.width - nextBounds.width) >= 1 || Math.abs(b.height - nextBounds.height) >= 1) {
     mainWin.setBounds(nextBounds);
-  }
-  if (settings.glassBlur) {
-    const wb = getWallpaperBackdrop(nextBounds);
-    if (wb.metrics) mainWin.webContents.send('widget:wall-pos', wb.metrics);
+    // The region must follow the bounds in the same tick. A debounced pass left the previous,
+    // smaller rounded region in place for a frame or two, which clipped the newly exposed
+    // lower half of the card (it looked like the widget cracked open).
+    applyWidgetRegionNow();
   }
   if (scrollChanged) pushState();
 }
@@ -1267,7 +1261,7 @@ function openSettingsWindow() {
 async function createMainWindow() {
   const pad = getShadowPad();
   const disp = getTargetDisplay();
-  const initialCardW = Math.max(220, Math.min(460, Number(settings.widgetWidth) || 256));
+  const initialCardW = Math.max(220, Math.min(460, Number(settings.widgetWidth) || 288));
   const initialCardH = lastCardHeight || 210;
   const target = LOGIC.anchorTopRight(disp.workArea, initialCardW, initialCardH, CORNER_MARGIN);
   lastCardWidth = target.width;
@@ -1279,8 +1273,12 @@ async function createMainWindow() {
     x: target.x - pad,
     y: target.y - pad,
     useContentSize: true,
-    transparent: true,
+    transparent: false,
     frame: false,
+    // Without this Electron keeps WS_THICKFRAME, so Windows insets the web content by its 8px
+    // resize border while the native acrylic still fills the whole window: a grey frame appears
+    // around the card. No frame -> the window *is* the card.
+    thickFrame: false,
     hasShadow: false,
     resizable: false,
     maximizable: false,
@@ -1291,6 +1289,7 @@ async function createMainWindow() {
     icon: APP_ICON_PNG,
     show: false,
     backgroundColor: '#00000000',
+    backgroundMaterial: 'acrylic',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1308,8 +1307,13 @@ async function createMainWindow() {
     winGlass.applyWidgetWindowFlags(win, settings.zOrderMode !== 'topmost');
     reanchorWindow(lastCardWidth, lastCardHeight);
     pushState();
-    applyWindowGlass();
     applyZOrderMode(settings.zOrderMode);
+    // Wait for the renderer's measured height while still hidden, then apply the acrylic backdrop
+    // to the card at its final size and only then reveal it. Applying the backdrop to the guessed
+    // size left the enlarged lower half without its glass until the window was activated.
+    await waitForFirstWidgetSize();
+    if (mainWin !== win || win.isDestroyed()) return;
+    applyWindowGlass();
     win.showInactive();
     refreshWeather();
     syncGoogleServices();
@@ -1329,7 +1333,14 @@ async function createMainWindow() {
     }
   });
 
+  // Windows drops the system acrylic when the card loses activation (it renders as a flat dark
+  // tint until the widget is clicked again) and occasionally right after it is revealed, so the
+  // material is re-applied on those transitions.
+  win.on('show', () => applyWindowGlass());
+  win.on('blur', () => applyWindowGlass());
+
   win.on('focus', () => {
+    applyWindowGlass();
     if (mainWin === win && settings.zOrderMode !== 'topmost' && !azanElevated) {
       winGlass.sendToDesktopBottom(win);
     }
@@ -1343,10 +1354,6 @@ async function createMainWindow() {
 
   const onPosSettled = () => {
     if (mainWin !== win || win.isDestroyed()) return;
-    if (settings.glassBlur) {
-      const wb = getWallpaperBackdrop(win.getBounds());
-      if (wb.metrics) win.webContents.send('widget:wall-pos', wb.metrics);
-    }
     clearTimeout(dragRestoreTimer);
     dragRestoreTimer = setTimeout(() => {
       if (mainWin !== win || win.isDestroyed()) return;
@@ -1359,14 +1366,6 @@ async function createMainWindow() {
   };
   win.on('move', onPosSettled);
   win.on('moved', onPosSettled);
-}
-
-async function recreateMainWindow() {
-  const oldWin = mainWin;
-  await createMainWindow();
-  if (oldWin && !oldWin.isDestroyed()) {
-    oldWin.destroy();
-  }
 }
 
 function formatHmFa(mins) {
@@ -1771,8 +1770,6 @@ app.whenReady().then(async () => {
 
   const notifyAccentIfChanged = () => {
     lastWallSampleKey = '';
-    cachedWallBackdrop = null;
-    lastSentWallKey = '';
     const info = getWindowsAccentInfo();
     applyWindowGlass();
     pushState();
@@ -1908,6 +1905,7 @@ ipcMain.on('widget:resize', (e, dims) => {
     return;
   }
   reanchorWindow(w, h);
+  if (firstWidgetSizeResolve) firstWidgetSizeResolve();
 });
 
 ipcMain.on('widget:native-drag', e => {
@@ -2013,7 +2011,6 @@ ipcMain.handle('settings:preview', (e, rawPatch) => {
   if (!isTrustedSender(e, ['settings.html'])) return null;
   const patch = sanitizeSettingsPatch(rawPatch);
   const seq = Number(rawPatch?.__seq) || 0;
-  if (patch.glassBlur === true) lastSentWallKey = '';
   if (typeof patch.fxMode === 'string') {
     settings.enableAnimations = patch.fxMode === 'full' || patch.fxMode === 'subtle';
   }
@@ -2059,9 +2056,6 @@ ipcMain.handle('settings:update', async (e, rawPatch) => {
     delete patch.sectionsEnabled;
   }
 
-  const wasBlur = Boolean(settings.glassBlur);
-  // glassBlur is the on/off switch, glassBackdropMode is the matte/liquid choice. Neither is
-  // derived from the other, so a matte selection survives a restart untouched.
   if (typeof patch.fxMode === 'string') {
     settings.enableAnimations = patch.fxMode === 'full' || patch.fxMode === 'subtle';
   }
@@ -2082,10 +2076,8 @@ ipcMain.handle('settings:update', async (e, rawPatch) => {
     await syncOneDriveTodos();
   }
 
-  const isBlur = Boolean(settings.glassBlur);
-  if (wasBlur !== isBlur && isBlur) lastSentWallKey = '';
   applyWindowGlass();
-  if (wasBlur !== isBlur || typeof patch.widgetWidth === 'number' || typeof patch.cornerRadius === 'number' || 'displayId' in patch || typeof patch.lockPosition === 'boolean') {
+  if (typeof patch.widgetWidth === 'number' || typeof patch.cornerRadius === 'number' || 'displayId' in patch || typeof patch.lockPosition === 'boolean') {
     reanchorWindow(settings.widgetWidth, lastCardHeight);
   }
 
@@ -2103,7 +2095,6 @@ ipcMain.handle('settings:reset', async e => {
   if (!isTrustedSender(e, ['settings.html'])) return null;
   settings = getDefaultSettings();
   cachedAzan.cacheKey = '';
-  lastSentWallKey = '';
   googleState = { events: [], unreadCount: null, latestSubject: '' };
   applyLoginItem(false);
   saveSettings();
@@ -2144,21 +2135,15 @@ ipcMain.handle('settings:import', async e => {
     filters: [{ name: 'JSON', extensions: ['json'] }],
   });
   if (res.canceled || !res.filePaths?.[0]) return { ok: false };
-  const wasBlur = Boolean(settings.glassBlur);
   const raw = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8'));
   // A backup may come from an older schema: run the same pure migration a normal load uses.
   const imported = settingsSchema.sanitizePatch(settingsSchema.migrateSettings(raw, getDefaultSettings()), settings);
   Object.assign(settings, imported, { schemaVersion: settingsSchema.SCHEMA_VERSION });
-  const nextBlur = Boolean(settings.glassBlur);
   cachedAzan.cacheKey = '';
   saveSettings();
-  if (wasBlur !== nextBlur) {
-    await recreateMainWindow();
-  } else {
-    applyZOrderMode(settings.zOrderMode);
-    applyWindowGlass();
-    reanchorWindow(settings.widgetWidth, lastCardHeight);
-  }
+  applyZOrderMode(settings.zOrderMode);
+  applyWindowGlass();
+  reanchorWindow(settings.widgetWidth, lastCardHeight);
   scheduleWeatherInterval();
   watchLocalTodoFile();
   await syncOneDriveTodos();
