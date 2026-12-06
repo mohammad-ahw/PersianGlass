@@ -76,7 +76,8 @@ const SCHEMA = {
   notifyBeforeAzan: { type: 'bool', default: false, uiId: 'notifyBeforeAzan', consumer: 'main' },
   azanScreenPulse: { type: 'bool', default: true, uiId: 'azanScreenPulse', consumer: 'main' },
   workStart: { type: 'num', min: 0, max: 1439, default: 420, uiId: 'workStartTime', consumer: 'renderer' },
-  // Automatic start = Windows boot − 3 minutes (persisted for the day); the end is always +9 hours.
+  // Automatic start = the first widget launch of the day − 3 minutes (persisted for the day);
+  // the end is always +9 hours.
   workAutoStart: { type: 'bool', default: true, uiId: 'workAutoStart', consumer: 'main' },
   weekendMode: { type: 'enum', values: ['thufri', 'fri'], default: 'thufri', uiId: 'weekendMode', consumer: 'renderer' },
   idleMs: { type: 'num', min: 0, max: 300000, default: 45000, uiId: 'idleMs', consumer: 'renderer' },

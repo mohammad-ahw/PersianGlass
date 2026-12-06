@@ -428,8 +428,9 @@ const WORK_SESSION_VERSION = 2;
 
 /**
  * The workday does not start at a fixed clock time: it starts three minutes before the widget
- * loads (the user is already at the desk before the app appears). The value is written to disk
- * once per day, so closing and reopening the widget keeps the same start time.
+ * loads (the user is already at the desk before the app appears). The first launch of the day
+ * writes the value to disk and every later launch that day reuses it, so closing and reopening
+ * the widget never moves the start time; only the next day replaces it.
  */
 function readWorkSession() {
   try {
@@ -451,6 +452,8 @@ function saveWorkSession(session) {
 }
 
 function ensureWorkSession(clock = getCityClock(new Date())) {
+  // Same day: the start recorded by the first launch is final, no matter how often the widget
+  // is closed and reopened.
   if (workSession && workSession.date === clock.isoDate) return workSession;
   const saved = readWorkSession();
   if (saved && saved.date === clock.isoDate) {
@@ -587,8 +590,8 @@ function buildStatePayload(now = new Date()) {
     // Appearance / layout / font / section settings are projected from the schema, the only
     // place that decides what the renderer consumes.
     ...settingsSchema.payloadFor(settings),
-    // Today's work session: start = Windows boot − 3 min (persisted for the day), end = start + the
-    // configured 9 hours. These override the plain settings values the schema projects.
+    // Today's work session: start = the widget's first launch of the day − 3 min (persisted for the
+    // day), end = start + 9 hours. These override the plain settings values the schema projects.
     workStart: workTimes.start,
     workEnd: workTimes.end,
     scroll: lastNeedsScroll,
@@ -617,7 +620,9 @@ function pushState() {
 function applyWindowGlass() {
   if (!mainWin || mainWin.isDestroyed()) return;
   // Same material as the settings panel: Windows' own acrylic (not a CSS tint), so the widget
-  // blurs the desktop behind it exactly like a Windows flyout.
+  // blurs the desktop behind it exactly like a Windows flyout. applyNativeGlass also re-asserts
+  // non-client activation, because DWM otherwise fades the backdrop to a solid tint while the
+  // window is unfocused (the widget never holds focus on the desktop).
   const accent = getWindowsAccentInfo();
   winGlass.applyNativeGlass(mainWin, {
     mode: 'acrylic',
@@ -1749,6 +1754,10 @@ app.whenReady().then(async () => {
   calendar.setHolidayOverrideDir(app.getPath('userData'));
   cachedWeather = loadWeatherCache();
   initWeatherRefresher();
+
+  // Stamp the day's work start at launch, before the window is built, so the "first launch of
+  // the day" is captured even if the window fails to appear later.
+  ensureWorkSession(getCityClock(new Date()));
 
   await createMainWindow();
 

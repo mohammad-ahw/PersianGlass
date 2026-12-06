@@ -23,6 +23,7 @@ const WINCOMPATTRDATA = koffi.struct('WINDOWCOMPOSITIONATTRIBDATA', {
 
 const DwmSetWindowAttribute = dwmapi.func('long __stdcall DwmSetWindowAttribute(uintptr_t hwnd, uint32 dwAttribute, uint32* pvAttribute, uint32 cbAttribute)');
 const ReleaseCapture = user32.func('bool __stdcall ReleaseCapture()');
+const SendMessageW = user32.func('intptr_t __stdcall SendMessageW(uintptr_t hwnd, uint32 msg, uintptr_t wParam, intptr_t lParam)');
 const PostMessageW = user32.func('bool __stdcall PostMessageW(uintptr_t hwnd, uint32 msg, uintptr_t wParam, intptr_t lParam)');
 const SetWindowPos = user32.func('bool __stdcall SetWindowPos(uintptr_t hwnd, uintptr_t hwndInsertAfter, int x, int y, int cx, int cy, uint32 flags)');
 const IsIconic = user32.func('bool __stdcall IsIconic(uintptr_t hwnd)');
@@ -49,6 +50,7 @@ try {
 }
 
 const WM_NCLBUTTONDOWN = 0x00A1;
+const WM_NCACTIVATE = 0x0086;
 const HTCAPTION = 2;
 
 const SWP_NOSIZE = 0x0001;
@@ -159,6 +161,11 @@ function applyNativeGlass(browserWin, {
 
   if (useSystemMaterial) {
     try { browserWin.setBackgroundMaterial('acrylic'); } catch {}
+    // DWM fades the system backdrop to a solid colour as soon as the window is no longer
+    // non-client active; that is what made the card turn flat after clicking away from it.
+    // Reporting NC activation keeps the acrylic painted on this unfocused desktop widget
+    // (the same workaround Windows Terminal uses), without changing real input focus.
+    try { SendMessageW(hwnd, WM_NCACTIVATE, 1n, -1n); } catch {}
     return;
   }
 

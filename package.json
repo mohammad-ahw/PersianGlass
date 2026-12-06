@@ -1,6 +1,6 @@
 {
   "name": "persian-glass-widget",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Minimalist glassmorphic Persian calendar, weather, Azan, and AQI desktop widget",
   "main": "main.js",
   "scripts": {
