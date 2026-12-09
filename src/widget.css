@@ -44,27 +44,35 @@ body{font-family:var(--font-family);color:var(--ink);padding:var(--body-pad);poi
 .w{
  position:relative;isolation:isolate;z-index:1;width:var(--card-w);border-radius:var(--card-r);overflow:hidden;pointer-events:auto;
  background:
-  linear-gradient(8deg,#ffffff00,#ffffff14),
+  linear-gradient(8deg,#ffffff00,rgba(255,255,255,calc(.08 * var(--rim)))),
   rgba(var(--tint-rgb),var(--glass-tint));
  border:1px solid rgba(255,255,255,calc(.10 * var(--rim)));
 }
-/* Diagonal specular sheen */
+/* Diagonal surface sheen (matches .cart::before from reference) */
 .w::before{
  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2;
- background:linear-gradient(135deg,rgba(255,255,255,.26) 0%,rgba(255,255,255,.06) 35%,rgba(255,255,255,0) 60%);
+ background:linear-gradient(135deg,rgba(255,255,255,calc(.26 * var(--rim))) 0%,rgba(255,255,255,calc(.06 * var(--rim))) 35%,rgba(255,255,255,0) 60%);
 }
-/* Rim light ring (no backdrop-filter for light GPU usage) */
-.w::after{
- content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:4;
- padding:1.5px;
- background:linear-gradient(135deg,
-  rgba(255,255,255,calc(.22 * var(--rim))),
-  rgba(255,255,255,calc(.02 * var(--rim))) 30%,
-  rgba(255,255,255,0) 55%,
-  rgba(255,255,255,calc(.02 * var(--rim))) 75%,
-  rgba(255,255,255,calc(.16 * var(--rim))));
+/* Rim light ring: static 1.5px GPU-cached mask + single smooth 180s corner gleam */
+.cart-rim{
+ position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:4;
+ padding:1.5px;overflow:hidden;transform:translateZ(0);
  mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);
 }
+.cart-rim::before{
+ content:"";position:absolute;inset:-75%;pointer-events:none;
+ background:conic-gradient(from -45deg at 50% 50%,
+  rgba(255,255,255,min(.85,calc(.55 * var(--rim)))) 0deg,
+  rgba(255,255,255,calc(.18 * var(--rim))) 45deg,
+  rgba(255,255,255,0) 95deg,
+  rgba(255,255,255,0) 265deg,
+  rgba(255,255,255,calc(.18 * var(--rim))) 315deg,
+  rgba(255,255,255,min(.85,calc(.55 * var(--rim)))) 360deg);
+ will-change:transform;
+ animation:rimOrbit 180s linear infinite;
+}
+@keyframes rimOrbit{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+body.paused .cart-rim::before{animation-play-state:paused}
 .w.is-scroll{max-height:100%;overflow-y:auto;overflow-x:hidden}
 .w.is-scroll::-webkit-scrollbar{width:4px}
 .w.is-scroll::-webkit-scrollbar-track{background:transparent;margin:10px 0}
@@ -84,7 +92,7 @@ body.fx-subtle #fx{opacity:.48}
 .lg__tint,.lg__shine{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
 .lg__tint{
  background:
-  linear-gradient(8deg,#ffffff00,#ffffff14),
+  linear-gradient(8deg,#ffffff00,rgba(255,255,255,calc(.08 * var(--rim)))),
   rgba(var(--tint-rgb),var(--glass-tint));
 }
 .lg__shine{
@@ -93,19 +101,17 @@ body.fx-subtle #fx{opacity:.48}
   inset 0 14px 22px -12px rgba(255,255,255,calc(.38 * var(--rim))),
   inset 14px 0 22px -14px rgba(255,255,255,calc(.22 * var(--rim))),
   inset 0 -16px 24px -12px rgba(0,0,0,.28),
-  inset 0 0 28px rgba(255,255,255,.12);
+  inset 0 0 28px rgba(255,255,255,calc(.12 * var(--rim)));
 }
-/* No-shine mode: strip all diagonal gradients and make rim light uniform */
-.w.cart--no-shine{background:rgba(var(--tint-rgb),var(--glass-tint))}
-.w.cart--no-shine .lg__tint{background:rgba(var(--tint-rgb),var(--glass-tint))}
-.w.cart--no-shine .lg__shine{
- box-shadow:
-  inset 0 0 0 1px rgba(255,255,255,calc(.28 * var(--rim))),
-  inset 0 0 22px rgba(255,255,255,calc(.22 * var(--rim))),
-  inset 0 0 28px rgba(255,255,255,.12);
+/* Simple border mode (switch off): thin uniform border, no inset highlights, no diagonal gradient */
+.w.cart--border-simple{
+ background:rgba(var(--tint-rgb),var(--glass-tint));
+ border:1px solid rgba(255,255,255,.18);
 }
-.w.cart--no-shine::before{display:none}
-.w.cart--no-shine::after{background:rgba(255,255,255,calc(.16 * var(--rim)))}
+.w.cart--border-simple::before{display:none}
+.w.cart--border-simple .lg__tint{background:rgba(var(--tint-rgb),var(--glass-tint))}
+.w.cart--border-simple .lg__shine{box-shadow:none}
+.w.cart--border-simple .cart-rim{display:none}
 body.has-pad .w{box-shadow:0 10px 32px rgba(0,0,0,var(--shadow-alpha,.28))}
 body.has-pad .w.no-shadow{box-shadow:none}
 .scene{position:absolute;left:0;right:0;top:0;height:150px;z-index:1;pointer-events:none;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)}

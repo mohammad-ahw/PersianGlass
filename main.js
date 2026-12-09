@@ -45,22 +45,28 @@ let extractedToastIconIco = '';
 let extractedToastIconPng = '';
 let cachedWindowIcon = null;
 
-function getWindowIcon() {
-  if (cachedWindowIcon && !cachedWindowIcon.isEmpty()) return cachedWindowIcon;
+function getWindowIconPath() {
   const candidates = process.platform === 'win32'
     ? [extractedToastIconIco, APP_ICON_ICO, extractedToastIconPng, APP_ICON_PNG]
     : [APP_ICON_PNG, extractedToastIconPng];
   for (const p of candidates) {
-    if (!p || !fs.existsSync(p)) continue;
-    try {
-      const img = nativeImage.createFromPath(p);
-      if (img && !img.isEmpty()) {
-        cachedWindowIcon = img;
-        return cachedWindowIcon;
-      }
-    } catch {}
+    if (p && fs.existsSync(p)) return p;
   }
-  return fs.existsSync(APP_ICON_ICO) ? APP_ICON_ICO : APP_ICON_PNG;
+  return APP_ICON_ICO;
+}
+
+function getWindowIcon() {
+  if (process.platform === 'win32') return getWindowIconPath();
+  if (cachedWindowIcon && !cachedWindowIcon.isEmpty()) return cachedWindowIcon;
+  const p = getWindowIconPath();
+  try {
+    const img = nativeImage.createFromPath(p);
+    if (img && !img.isEmpty()) {
+      cachedWindowIcon = img;
+      return cachedWindowIcon;
+    }
+  } catch {}
+  return p;
 }
 
 function getToastNotificationIcon() {
@@ -1759,12 +1765,36 @@ function openSettingsWindow() {
       sandbox: true,
     },
   });
+  if (process.platform === 'win32' && typeof settingsWin.setAppDetails === 'function') {
+    try {
+      const iconPath = getWindowIconPath();
+      const relaunchCmd = app.isPackaged ? `"${launcherExePath()}"` : `"${process.execPath}" "${app.getAppPath()}"`;
+      settingsWin.setAppDetails({
+        appId: APP_USER_MODEL_ID,
+        appIconPath: iconPath,
+        appIconIndex: 0,
+        relaunchCommand: relaunchCmd,
+        relaunchDisplayName: APP_DISPLAY_NAME,
+      });
+    } catch {}
+  }
   const revealSettings = () => {
     if (shown || !settingsWin || settingsWin.isDestroyed()) return;
     shown = true;
     const accent = getWindowsAccentInfo();
     winGlass.applyNativeGlass(settingsWin, { mode: 'acrylic', cornerMode: 'round', tone: 'neutral', accentBgr: accent.accentBgr, useSystemMaterial: true });
-    try { settingsWin.setIcon(getWindowIcon()); } catch {}
+    try {
+      const iconPath = getWindowIconPath();
+      settingsWin.setIcon(getWindowIcon());
+      if (process.platform === 'win32' && typeof settingsWin.setAppDetails === 'function') {
+        settingsWin.setAppDetails({
+          appId: APP_USER_MODEL_ID,
+          appIconPath: iconPath,
+          appIconIndex: 0,
+          relaunchDisplayName: APP_DISPLAY_NAME,
+        });
+      }
+    } catch {}
     settingsWin.show();
     settingsWin.moveTop();
     settingsWin.focus();

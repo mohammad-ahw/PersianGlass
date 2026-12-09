@@ -458,7 +458,7 @@ function applyThemeVars() {
 
   wEl.classList.toggle('is-scroll', Boolean(S.scroll));
   wEl.classList.toggle('no-shadow', S.shadowMode === 'none');
-  wEl.classList.toggle('cart--no-shine', S.glassSheen === false);
+  wEl.classList.toggle('cart--border-simple', S.glassSheen === false);
   wEl.classList.toggle('no-sheen', S.glassSheen === false);
   wEl.classList.toggle('layout-wide', S.layoutMode === 'wide');
   wEl.classList.toggle('layout-strip', S.layoutMode === 'strip');

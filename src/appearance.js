@@ -100,7 +100,7 @@
       },
       classes: {
         'high-scrim': highScrim,
-        'cart--no-shine': sheenOn === 0,
+        'cart--border-simple': sheenOn === 0,
         'no-sheen': sheenOn === 0,
       },
       info: {

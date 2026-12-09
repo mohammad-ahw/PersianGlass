@@ -33,7 +33,7 @@ test('appearance: maps glassBorderAlpha to --rim in [0, 1.5] with default 1', ()
   assert.equal(appearance.computeAppearance({ glassBorderAlpha: 65 }).vars['--rim'], '1.50');
 });
 
-test('appearance: toggles cart--no-shine based on glassSheen', () => {
-  assert.equal(appearance.computeAppearance({ glassSheen: true }).classes['cart--no-shine'], false);
-  assert.equal(appearance.computeAppearance({ glassSheen: false }).classes['cart--no-shine'], true);
+test('appearance: toggles cart--border-simple based on glassSheen', () => {
+  assert.equal(appearance.computeAppearance({ glassSheen: true }).classes['cart--border-simple'], false);
+  assert.equal(appearance.computeAppearance({ glassSheen: false }).classes['cart--border-simple'], true);
 });
