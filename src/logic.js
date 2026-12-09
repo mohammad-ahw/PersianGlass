@@ -139,21 +139,33 @@ function tintFor(s){
 /* ---------- منطق‌های قبلی ---------- */
 const isWeekend=(d,mode='thufri')=>mode==='fri'?d===6:(d===5||d===6);
 const WORK_OFF_TEXT='خارج از ساعت کاری';
+// مرزهای ثابتِ نمایش: فقط قبل از ۷:۰۰ و از ۱۸:۴۰ به بعد «خارج از ساعت کاری» است؛ بین این دو
+// بازه ویجت هرگز off نمی‌شود (حتی پیش از شروع کار یا بعد از پایان ۹ ساعت).
+const DAY_OPEN=7*60, DAY_CLOSE=18*60+40;
 function workState(d,m,o={}){
  const start=o.start==null?420:o.start,end=o.end==null?1020:o.end,mode=o.mode||'thufri',left=end-m;
  if(isWeekend(d,mode))return{text:'تعطیل',cls:'hol',mood:0};
  if(o.holiday)return{text:o.holidayTitle||'تعطیل رسمی',cls:'hol-official',mood:0};
- if(m<start)return{text:WORK_OFF_TEXT,cls:'off',mood:0};
+ if(m<DAY_OPEN||m>=DAY_CLOSE)return{text:WORK_OFF_TEXT,cls:'off',mood:0};
+ if(m<start){
+  const ts=start-m,hh=Math.floor(ts/60),mm=ts%60;
+  return{text:`شروع کار تا ${hh?`${fa(hh)} ساعت و `:''}${fa(mm)} دقیقه`,cls:'soon',mood:1};
+ }
  // بازهٔ کاری امروز (شروع + ۹ ساعت) بر قانون ۱۸:۰۰ اولویت دارد: با شروع دیر، در ۱۸ هنوز
- // «مانده» نمایش داده می‌شود تا پایان واقعی، و بعد یک ساعت «پایان ساعت کاری».
+ // «مانده» نمایش داده می‌شود تا پایان واقعی، و بعد «پایان ساعت کاری» تا ۱۸:۴۰.
  if(left>0){
-  if(left<=30)return{text:'آخراشه! نیم ساعت مونده',cls:'almost',mood:2};
-  if(left<=60)return{text:'یک ساعت تا پایان کار',cls:'soon',mood:1};
+  // پله‌های متن پایان کار: حدود یک ساعت، بعد پله‌های ۵ دقیقه‌ای تا ۳۵، بعد نیم ساعت، بعد «نزدیک
+  // به پایان کار». رنگ سبز و انیمیشن قاب/کانفتی از دقیقهٔ ۳۵ روشن می‌شود، نه از یک ساعت مانده.
+  if(left<20)return{text:'نزدیک به پایان کار',cls:'almost',mood:2};
+  if(left<=30)return{text:'نیم ساعت مانده',cls:'almost',mood:2};
+  if(left<=35)return{text:`${fa(35)} دقیقه مانده`,cls:'almost',mood:2};
+  if(left<=40)return{text:`${fa(40)} دقیقه مانده`,cls:'',mood:0};
+  if(left<=45)return{text:`${fa(45)} دقیقه مانده`,cls:'',mood:0};
+  if(left<=50)return{text:`${fa(50)} دقیقه مانده`,cls:'',mood:0};
+  if(left<=70)return{text:'حدود یک ساعت مانده',cls:'',mood:0};
   const hh=Math.floor(left/30)/2;return{text:`حدود ${fa(Math.floor(hh))}${hh%1?' و نیم':''} ساعت مانده`,cls:'',mood:0};
  }
- // تا یک ساعت بعد از پایانِ کار: «پایان ساعت کاری»، بعد از آن بیرون از ساعت کاری.
- if(m<end+60)return{text:'پایان ساعت کاری',cls:'done',mood:0};
- return{text:WORK_OFF_TEXT,cls:'off',mood:0};
+ return{text:'پایان ساعت کاری',cls:'done',mood:0};
 }
 function azanState(m,times){
  const act=times.find(a=>m>=a[2]&&m<a[2]+5);if(act)return{active:true,key:act[0],label:act[1],near:false};

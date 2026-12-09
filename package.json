@@ -1,13 +1,14 @@
 {
   "name": "persian-glass-widget",
-  "version": "2.0.8",
+  "version": "2.0.10",
   "description": "Minimalist glassmorphic Persian calendar, weather, Azan, and AQI desktop widget",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test",
     "announce": "node scripts/announce.js",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder --win portable",
+    "browserless": "node scripts/browserless-check.js"
   },
   "dependencies": {
     "ical.js": "^2.2.1",
@@ -44,8 +45,9 @@
     }
   },
   "devDependencies": {
+    "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
-    "electron": "^45.5.0"
+    "playwright-core": "1.65.2"
   },
   "author": "mohammad-ahw",
   "license": "MIT",

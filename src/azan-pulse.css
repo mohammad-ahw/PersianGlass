@@ -12,6 +12,16 @@ html,body{width:100%;height:100%;background:transparent!important;overflow:hidde
 @keyframes ringx{0%{transform:scale(0);opacity:.95}100%{transform:scale(110);opacity:0}}
 @keyframes edge{0%{opacity:0}18%{opacity:.85}65%{opacity:.5}100%{opacity:0}}
 
+/* ---- Google Calendar reminders: one palette colour per ring, blended edge glow ---- */
+body.kind-google{--g-blue:#4285f4;--g-red:#ea4335;--g-yellow:#fbbc05;--g-green:#34a853;--az:var(--g-blue)}
+body.kind-google .pz i{border-width:2px}
+body.kind-google .pz i:nth-child(1){--az:var(--g-blue)}
+body.kind-google .pz i:nth-child(2){--az:var(--g-red)}
+body.kind-google .pz i:nth-child(3){--az:var(--g-yellow)}
+body.kind-google .pz i:nth-child(4){--az:var(--g-green)}
+body.kind-google .pz i:nth-child(5){--az:var(--g-blue)}
+body.kind-google .pz u{box-shadow:inset 0 0 90px 18px rgba(66,133,244,.6),inset 0 0 150px 40px rgba(234,67,53,.38),inset 0 0 210px 60px rgba(251,188,5,.3),inset 0 0 290px 84px rgba(52,168,83,.32)}
+
 /* ---- Flight alarm: milk-white pulse + a plane crossing the screen from the widget ---- */
 .pl,.tr{display:none}
 body.kind-flight{--az:#f6f9ff}

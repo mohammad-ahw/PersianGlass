@@ -9,7 +9,6 @@ const SECTION_LABELS = {
   header: 'هدر و تقویم شمسی',
   weather: 'آب‌وهوا و پیش‌بینی',
   azan: 'اوقات شرعی و اذان',
-  todos: 'کارها (To-Do / OneDrive)',
   gmail: 'جیمیل خوانده‌نشده',
 };
 
@@ -55,6 +54,7 @@ $('nav').onclick = e => {
   document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('active', b === btn));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + btn.dataset.tab));
   if (btn.dataset.tab === 'dev') refreshDevPanel();
+  if (btn.dataset.tab === 'notifications') loadNotifications();
 };
 $('closeBtn').onclick = () => window.settingsApi.close();
 
@@ -114,28 +114,32 @@ function applyWindowAccent(accent) {
   if (accent.softHex) r.style.setProperty('--accent', accent.softHex);
   if (accent.softRgb) r.style.setProperty('--accent-rgb', accent.softRgb);
   if (accent.hex) r.style.setProperty('--accent-raw', accent.hex);
+  // Toggle switches follow the real Windows accent, so they look the same as the ones in Windows
+  // settings even when the card tone is mixed from the wallpaper.
+  if (accent.winHex) r.style.setProperty('--accent-win', accent.winHex);
+  if (accent.winRgb) r.style.setProperty('--accent-win-rgb', accent.winRgb);
 }
 
 const SIZE_PRESETS = {
   compact: {
     layoutMode: 'standard', widgetWidth: 232, paddingPx: 10, fontScale: 92, tempBoxStyle: 'subtle',
-    showTempBox: true, showDividers: true, showGregorianDate: false, showHourlyForecast: false, showAzanClock: false, maxTodosShown: 2,
+    showTempBox: true, showDividers: true, showGregorianDate: false, showHourlyForecast: false, showAzanClock: false,
   },
   standard: {
     layoutMode: 'standard', widgetWidth: 288, paddingPx: 15, fontScale: 100, tempBoxStyle: 'glass',
     showTempBox: true, showDividers: true, showGregorianDate: true, showAqi: true, showHourlyForecast: true,
-    showDailyForecast: true, showAzanClock: true, showWorkCounter: true, maxTodosShown: 4,
+    showDailyForecast: true, showAzanClock: true, showWorkCounter: true,
   },
   wide: {
     layoutMode: 'wide', widgetWidth: 440, paddingPx: 15, fontScale: 100, tempBoxStyle: 'glass',
     showTempBox: true, showDividers: true, showGregorianDate: true, showAqi: true, showHourlyForecast: true,
-    showDailyForecast: true, showAzanClock: true, showWorkCounter: true, maxTodosShown: 4,
-    sectionsEnabled: { header: true, weather: true, azan: true, todos: true, gmail: true },
+    showDailyForecast: true, showAzanClock: true, showWorkCounter: true,
+    sectionsEnabled: { header: true, weather: true, azan: true, gmail: true },
   },
   strip: {
     layoutMode: 'strip', widgetWidth: 390, paddingPx: 10, fontScale: 94, tempBoxStyle: 'subtle',
     showTempBox: true, showDividers: false, showGregorianDate: false, showAqi: false, showAzanClock: false,
-    showHourlyForecast: false, showDailyForecast: false, maxTodosShown: 2,
+    showHourlyForecast: false, showDailyForecast: false,
   },
 };
 
@@ -153,11 +157,6 @@ function syncPresetHighlight() {
   });
 }
 
-function hasTodoSource(s) {
-  // A todo section is only meaningful once a real source exists (local file or MS account).
-  return Boolean(s.oneDriveLocalPath || s.msOAuthEmail);
-}
-
 function hasGmailSource(s) {
   return Boolean(s.googleOAuthEmail || s.secretFlags?.googleIcsUrl || s.secretFlags?.gmailAppPassword);
 }
@@ -172,7 +171,6 @@ $('presetGrid').onclick = async e => {
     // The wide preset may only switch on sections whose source is actually connected.
     patch.sectionsEnabled = {
       ...preset.sectionsEnabled,
-      todos: preset.sectionsEnabled.todos === true && hasTodoSource(curSettings),
       gmail: preset.sectionsEnabled.gmail === true && hasGmailSource(curSettings),
     };
   }
@@ -183,7 +181,7 @@ $('presetGrid').onclick = async e => {
 function syncAppearanceControls() {
   const fMode = curSettings.fontMode || 'vazirmatn';
   $('rowCustomFont').classList.toggle('is-hidden', fMode !== 'custom');
-  // The glass recipe is fixed (same as the settings panel), so only the opacity slider is left.
+  // The glass look is fixed now (frost + opacity), so nothing hides the opacity slider.
   $('rowGlassOpacity').classList.remove('is-hidden');
   if ($('contrastApplied')) {
     const info = appearanceApi
@@ -238,7 +236,7 @@ async function populateSystemFonts() {
 
 function drawSectionOrder() {
   const list = $('sectionOrderList');
-  const order = curSettings.sectionOrder || ['header', 'weather', 'azan', 'todos', 'gmail'];
+  const order = curSettings.sectionOrder || ['header', 'weather', 'azan', 'gmail'];
   const enabled = curSettings.sectionsEnabled || {};
   list.textContent = '';
   order.forEach((key, idx) => {
@@ -280,6 +278,7 @@ function drawSectionOrder() {
     chk.checked = enabled[key] !== false;
     chk.onchange = async e => {
       curSettings = await savePatch({ sectionsEnabled: { [key]: e.target.checked } });
+      syncAzanAvailability();
     };
     const sl = document.createElement('span');
     sl.className = 'slider';
@@ -346,6 +345,7 @@ async function loadAll() {
   applyWindowAccent(curSettings.windowsAccent);
 
   const sliders = [
+    ['glassFrost', '٪'],
     ['glassOpacity', '٪'],
     ['glassBorderAlpha', '٪'], ['fontScale', '٪'], ['widgetWidth', 'px'], ['paddingPx', 'px'], ['cornerRadius', 'px'],
   ];
@@ -371,7 +371,7 @@ async function loadAll() {
 
   ['glassSheen', 'adaptiveContrast', 'showAqi', 'showGregorianDate', 'showHourlyForecast', 'showDailyForecast', 'showAzanClock',
    'showDividers', 'showGearIcon', 'showWorkCounter', 'notifyAzanEnabled', 'notifyBeforeAzan',
-   'azanScreenPulse', 'syncMsToDo', 'syncOneDriveCloud', 'showDoneTodos', 'lockPosition', 'startWithWindows', 'autoUpdate'].forEach(id => {
+   'azanScreenPulse', 'lockPosition', 'startWithWindows', 'autoUpdate'].forEach(id => {
     if ($(id)) $(id).checked = Boolean(curSettings[id]);
   });
   // Automatic start is on unless the user explicitly turned it off.
@@ -411,36 +411,30 @@ $('refreshWeatherBtn')?.addEventListener('click', async () => {
   $('oauthStatus').textContent = gOk ? curSettings.googleOAuthEmail : 'متصل نیست';
   $('oauthStatus').classList.toggle('ok', gOk);
 
-  $('msClientId').value = curSettings.msClientId || '';
-  $('oneDriveCloudPath').value = curSettings.oneDriveCloudPath || 'widget-todo.md';
-  $('oneDriveLocalPath').value = curSettings.oneDriveLocalPath || '';
-  $('oneDriveDirHint').textContent = curSettings.oneDriveDetectedDir ? `پوشه سیستم: ${curSettings.oneDriveDetectedDir}` : '';
-  $('maxTodosShown').value = String(curSettings.maxTodosShown || 4);
-  const mOk = Boolean(curSettings.msOAuthEmail);
-  $('msStatus').textContent = mOk ? curSettings.msOAuthEmail : 'متصل نیست';
-  $('msStatus').classList.toggle('ok', mOk);
 
   if (curSettings.safeStorageAvailable === false) {
     $('googleSyncMsg').textContent = 'هشدار: رمزنگاری سیستم (safeStorage) فعال نیست و رمزها ذخیره نمی‌شوند.';
   }
 
   drawSectionOrder();
+  syncAzanAvailability();
   populatePresetCities(await window.settingsApi.getPresets());
 }
 
 ['customFontName', 'azanMethod', 'weekendMode'].forEach(id => {
   $(id).onchange = e => savePatch({ [id]: e.target.value });
 });
-['refreshMinutes', 'idleMs', 'maxTodosShown'].forEach(id => {
+['refreshMinutes', 'idleMs'].forEach(id => {
   $(id).onchange = e => savePatch({ [id]: +e.target.value });
 });
 ['glassSheen', 'adaptiveContrast', 'showAqi', 'showGregorianDate', 'showHourlyForecast', 'showDailyForecast',
  'showAzanClock', 'showDividers', 'showGearIcon', 'showWorkCounter', 'notifyAzanEnabled',
- 'notifyBeforeAzan', 'azanScreenPulse', 'syncMsToDo', 'syncOneDriveCloud', 'showDoneTodos',
+ 'notifyBeforeAzan', 'azanScreenPulse',
  'lockPosition', 'startWithWindows', 'autoUpdate'].forEach(id => {
   $(id).onchange = async e => {
     curSettings = await savePatch({ [id]: e.target.checked });
     if (id === 'glassSheen' || id === 'adaptiveContrast') syncAppearanceControls();
+    if (['notifyAzanEnabled', 'notifyBeforeAzan', 'azanScreenPulse'].includes(id)) renderSystemNotifs();
   };
 });
 
@@ -611,102 +605,6 @@ $('testGoogleBtn').onclick = async () => {
   $('googleSyncMsg').textContent = res?.summary || 'بروزرسانی شد';
 };
 
-// Microsoft & OneDrive
-$('azurePortalBtn').onclick = () => window.settingsApi.openExternalUrl('https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade');
-$('quickLocalOneDriveBtn').onclick = async () => {
-  const p = await window.settingsApi.createDefaultOneDriveFile();
-  if (p) {
-    $('oneDriveLocalPath').value = p;
-    $('oneDriveSyncMsg').textContent = 'به پوشه OneDrive ویندوز متصل شد.';
-  }
-};
-$('msConnectBtn').onclick = async () => {
-  const cid = $('msClientId').value.trim();
-  if (!cid) {
-    $('msDrawer').open = true;
-    $('msClientId').focus();
-    $('oneDriveSyncMsg').textContent = 'برای ورود کلاد، Azure Client ID رایگان را وارد کنید یا با دکمه «اتصال پوشه OneDrive» بدون کلید سینک شوید.';
-    return;
-  }
-  $('oneDriveSyncMsg').textContent = 'در حال باز کردن مرورگر...';
-  try {
-    const res = await window.settingsApi.startMsOAuth(cid);
-    $('msStatus').textContent = res.email || 'متصل شد';
-    $('msStatus').classList.add('ok');
-    const syncRes = await window.settingsApi.syncOneDriveNow();
-    $('oneDriveSyncMsg').textContent = syncRes?.summary || 'متصل شد.';
-  } catch (err) { $('oneDriveSyncMsg').textContent = 'خطا: ' + (err.message || err); }
-};
-$('msDisconnectBtn').onclick = async () => {
-  await window.settingsApi.disconnectMsOAuth();
-  $('msStatus').textContent = 'متصل نیست';
-  $('msStatus').classList.remove('ok');
-};
-$('msSyncBtn').onclick = async () => {
-  const res = await window.settingsApi.syncOneDriveNow();
-  $('oneDriveSyncMsg').textContent = res?.summary || 'انجام شد';
-};
-async function addQuickTodo() {
-  const val = $('quickTodoInput').value.trim();
-  if (!val) return;
-  try {
-    const t = $('quickTodoTarget').value;
-    const res = t === 'onedrive-local'
-      ? await window.settingsApi.addLocalTodo(val)
-      : await window.settingsApi.addCloudTodo(t, val);
-    $('quickTodoInput').value = '';
-    $('oneDriveSyncMsg').textContent = res?.summary || 'ثبت شد';
-  } catch (err) { $('oneDriveSyncMsg').textContent = 'خطا: ' + (err.message || err); }
-}
-$('addTodoBtn').onclick = addQuickTodo;
-$('quickTodoInput').onkeydown = e => { if (e.key === 'Enter') addQuickTodo(); };
-$('oneDriveCloudPath').onchange = async e => {
-  await savePatch({ oneDriveCloudPath: e.target.value.trim() || 'widget-todo.md' });
-  const res = await window.settingsApi.syncOneDriveNow();
-  $('oneDriveSyncMsg').textContent = res?.summary || '';
-};
-$('listCloudBtn').onclick = async () => {
-  try {
-    const files = await window.settingsApi.listCloudFiles();
-    const wrap = $('cloudFileChips');
-    wrap.textContent = '';
-    if (!files.length) {
-      wrap.classList.remove('show');
-      $('oneDriveSyncMsg').textContent = 'فایلی در ریشه کلاد پیدا نشد.';
-      return;
-    }
-    wrap.classList.add('show');
-    for (const f of files) {
-      const b = document.createElement('button');
-      b.className = 'btn';
-      b.textContent = f;
-      b.onclick = async () => {
-        $('oneDriveCloudPath').value = f;
-        await savePatch({ oneDriveCloudPath: f });
-        wrap.classList.remove('show');
-        const res = await window.settingsApi.syncOneDriveNow();
-        $('oneDriveSyncMsg').textContent = res?.summary || '';
-      };
-      wrap.appendChild(b);
-    }
-  } catch (err) { $('oneDriveSyncMsg').textContent = 'خطا: ' + (err.message || err); }
-};
-$('createCloudBtn').onclick = async () => {
-  try {
-    const res = await window.settingsApi.createCloudSample($('oneDriveCloudPath').value.trim());
-    $('oneDriveSyncMsg').textContent = res?.summary || 'در کلاد ساخته شد.';
-  } catch (err) { $('oneDriveSyncMsg').textContent = 'خطا: ' + (err.message || err); }
-};
-$('oneDriveLocalPath').onchange = e => savePatch({ oneDriveLocalPath: e.target.value.trim() });
-$('browseTodoBtn').onclick = async () => {
-  const p = await window.settingsApi.browseOneDriveFile();
-  if (p) $('oneDriveLocalPath').value = p;
-};
-$('createTodoBtn').onclick = async () => {
-  const p = await window.settingsApi.createDefaultOneDriveFile();
-  if (p) $('oneDriveLocalPath').value = p;
-};
-
 // System
 $('exportBtn').onclick = () => window.settingsApi.exportSettings();
 $('importBtn').onclick = async () => {
@@ -810,6 +708,19 @@ $('testFlightBtn')?.addEventListener('click', async () => {
   setTimeout(refreshDevPanel, 8000);
 });
 
+$('testCalendarBtn')?.addEventListener('click', async () => {
+  $('testCalendarStatus').textContent = 'در حال پخش یادآور تقویم...';
+  try {
+    const res = await window.settingsApi.testCalendarReminder();
+    $('testCalendarStatus').textContent = res && res.ok
+      ? `یادآور تقویم پخش شد: «${res.title}» — نوتیف ویندوز + اعلان گرادیانی ویجت + پالس پالت گوگل.`
+      : 'پخش نشد (ویجت در دسترس نیست).';
+  } catch (err) {
+    $('testCalendarStatus').textContent = 'خطا: ' + ((err && err.message) || err);
+  }
+  setTimeout(refreshDevPanel, 8000);
+});
+
 $('weatherPreviewMode')?.addEventListener('change', async e => {
   const res = await window.settingsApi.setWeatherPreview(e.target.value);
   if (res && typeof res.mode === 'string') e.target.value = res.mode;
@@ -858,4 +769,372 @@ $('checkUpdateBtn')?.addEventListener('click', async () => {
   }
 });
 
-loadAll().then(refreshUpdateInfo);
+// ---- Custom notifications ----
+let notifData = { notifications: [], palette: [], repeats: [], repeatNames: {}, weekdayNames: [], googleConnected: false };
+let notifEditingId = '';
+let notifColor = '#9fb8ff';
+let notifDays = new Set();
+let notifFormReady = false;
+
+const notifPad = n => String(n).padStart(2, '0');
+function notifToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${notifPad(d.getMonth() + 1)}-${notifPad(d.getDate())}`;
+}
+function notifDefaultTime() {
+  const d = new Date(Date.now() + 5 * 60000);
+  return `${notifPad(d.getHours())}:${notifPad(d.getMinutes())}`;
+}
+function setNotifStatus(text, ok) {
+  const el = $('notifStatus');
+  if (!el) return;
+  el.textContent = text || '';
+  el.style.color = ok === true ? '#8fe9b0' : ok === false ? '#ff9b8a' : '';
+}
+function notifPalette() {
+  return Array.isArray(notifData.palette) && notifData.palette.length
+    ? notifData.palette
+    : [{ name: 'آبی اذان', color: '#9fb8ff' }];
+}
+function renderNotifPalette() {
+  const wrap = $('notifPalette');
+  if (!wrap) return;
+  wrap.textContent = '';
+  for (const p of notifPalette()) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'notif-swatch' + (p.color.toLowerCase() === notifColor.toLowerCase() ? ' active' : '');
+    b.style.background = p.color;
+    b.title = p.name;
+    b.dataset.color = p.color;
+    b.onclick = () => { notifColor = p.color; renderNotifPalette(); };
+    wrap.appendChild(b);
+  }
+}
+function renderNotifWeekdays() {
+  const wrap = $('notifWeekdays');
+  if (!wrap) return;
+  wrap.textContent = '';
+  const names = Array.isArray(notifData.weekdayNames) && notifData.weekdayNames.length
+    ? notifData.weekdayNames
+    : ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنج‌شنبه', 'جمعه'];
+  names.forEach((name, day) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'notif-day' + (notifDays.has(day) ? ' active' : '');
+    b.textContent = name;
+    b.dataset.day = String(day);
+    b.onclick = () => {
+      if (notifDays.has(day)) notifDays.delete(day);
+      else notifDays.add(day);
+      renderNotifWeekdays();
+    };
+    wrap.appendChild(b);
+  });
+}
+function syncNotifRows() {
+  const repeat = $('notifRepeat')?.value || 'once';
+  $('notifDateRow')?.classList.toggle('is-hidden', repeat !== 'once');
+  $('notifWeekRow')?.classList.toggle('is-hidden', repeat !== 'weekly');
+  $('notifMonthRow')?.classList.toggle('is-hidden', repeat !== 'monthly');
+}
+function fillNotifMonthDays() {
+  const sel = $('notifMonthDay');
+  if (!sel || sel.options.length) return;
+  for (let day = 1; day <= 31; day++) {
+    const opt = document.createElement('option');
+    opt.value = String(day);
+    opt.textContent = fa(day);
+    sel.appendChild(opt);
+  }
+}
+function resetNotifForm() {
+  notifEditingId = '';
+  notifColor = notifPalette()[0].color;
+  const d = new Date();
+  notifDays = new Set([(d.getDay() + 1) % 7]);
+  if ($('notifText')) $('notifText').value = '';
+  if ($('notifTime')) $('notifTime').value = notifDefaultTime();
+  if ($('notifRepeat')) $('notifRepeat').value = 'once';
+  if ($('notifDate')) $('notifDate').value = notifToday();
+  if ($('notifMonthDay')) $('notifMonthDay').value = String(d.getDate());
+  if ($('notifPulse')) $('notifPulse').checked = false;
+  if ($('notifCalendar')) $('notifCalendar').checked = false;
+  renderNotifPalette();
+  renderNotifWeekdays();
+  syncNotifRows();
+  setNotifStatus('', null);
+}
+function notifDraft() {
+  return {
+    id: notifEditingId,
+    text: String($('notifText')?.value || '').trim(),
+    color: notifColor,
+    pulse: Boolean($('notifPulse')?.checked),
+    repeat: $('notifRepeat')?.value || 'once',
+    time: $('notifTime')?.value || '09:00',
+    date: $('notifDate')?.value || notifToday(),
+    weekdays: [...notifDays].sort((a, b) => a - b),
+    monthDay: Number($('notifMonthDay')?.value) || 1,
+    calendar: Boolean($('notifCalendar')?.checked),
+  };
+}
+function notifSummaryLine(item) {
+  const bits = [item.summary || ''].filter(Boolean);
+  if (item.pulse) bits.push('پالس');
+  if (item.calendar) bits.push('تقویم');
+  if (item.next?.date) bits.push('بعدی: ' + item.next.date + ' ' + item.next.time);
+  if (item.enabled === false) bits.push('خاموش');
+  return bits.join(' · ');
+}
+
+const SYSTEM_NOTIFS = [
+  { id: 'azan', label: 'اذان', desc: 'نوتیف ویندوز هنگام رسیدن وقت اذان', key: 'notifyAzanEnabled', color: '#fff1c2', azan: true },
+  { id: 'preAzan', label: 'یادآور ۱۰ دقیقه قبل اذان', desc: 'اعلان زودتر از وقت اذان', key: 'notifyBeforeAzan', color: '#9fb8ff', azan: true },
+  { id: 'azanPulse', label: 'پالس تمام‌صفحه اذان', desc: 'پالس روی همهٔ نمایشگرها', key: 'azanScreenPulse', color: '#ff8a4c', azan: true },
+  { id: 'workEnd', label: 'پایان ساعت کاری', desc: 'اعلان ۵ دقیقه قبل از پایان ساعت کاری', key: 'notifyWorkEndEnabled', color: '#6fe3a0' },
+  { id: 'flight', label: 'اعلان پرواز', desc: 'پالس سفید و انیمیشن هواپیما', key: 'notifyFlightEnabled', color: '#f6f9ff' },
+  { id: 'calendar', label: 'یادآور تقویم گوگل', desc: 'یادآور رویدادهای تقویم', key: 'notifyCalendarEnabled', color: '#4285f4' },
+];
+
+function renderSystemNotifs() {
+  const list = $('systemNotifList');
+  if (!list) return;
+  const azanSectionOn = curSettings.sectionsEnabled?.azan !== false;
+  const items = SYSTEM_NOTIFS
+    .filter(item => !item.azan || azanSectionOn)
+    .filter(item => item.id !== 'workEnd' || curSettings.showWorkCounter !== false);
+  list.textContent = '';
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'notif-item sys-notif-item';
+    row.dataset.sys = item.id;
+
+    const dot = document.createElement('span');
+    dot.className = 'notif-dot';
+    dot.style.background = item.color;
+    dot.style.color = item.color;
+
+    const main = document.createElement('div');
+    main.className = 'notif-item-main';
+    const title = document.createElement('b');
+    title.textContent = item.label;
+    const sub = document.createElement('small');
+    sub.textContent = item.desc + (item.id === 'calendar' && !notifData.googleConnected ? ' · گوگل وصل نیست' : '');
+    main.append(title, sub);
+
+    const sw = document.createElement('label');
+    sw.className = 'switch';
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.checked = curSettings[item.key] !== false;
+    const mirror = $(item.key);
+    if (mirror) mirror.checked = chk.checked;
+    chk.onchange = async e => {
+      curSettings = await savePatch({ [item.key]: e.target.checked });
+      renderSystemNotifs();
+    };
+    const sl = document.createElement('span');
+    sl.className = 'slider';
+    sw.append(chk, sl);
+
+    row.append(dot, main, sw);
+    list.appendChild(row);
+  }
+  if ($('sysNotifCount')) $('sysNotifCount').textContent = fa(items.length);
+  $('sysNotifAzanHint')?.classList.toggle('is-hidden', azanSectionOn);
+}
+
+/** Mirrors the Azan section switch: hidden there means hidden notification controls here. */
+function syncAzanAvailability() {
+  const on = curSettings.sectionsEnabled?.azan !== false;
+  $('azanSettingsSec')?.classList.toggle('is-hidden', !on);
+  $('azanDisabledNotice')?.classList.toggle('is-hidden', on);
+  renderSystemNotifs();
+}
+
+function openNotifForm() {
+  const form = $('notifForm');
+  if (form) form.hidden = false;
+  $('notifText')?.focus();
+}
+
+function closeNotifForm() {
+  const form = $('notifForm');
+  if (form) form.hidden = true;
+  resetNotifForm();
+}
+function renderNotifList() {
+  const list = $('notifList');
+  if (!list) return;
+  list.textContent = '';
+  const items = Array.isArray(notifData.notifications) ? notifData.notifications : [];
+  if ($('notifCount')) $('notifCount').textContent = fa(items.length);
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'notif-empty';
+    empty.textContent = 'هنوز یادآوری نساخته‌اید.';
+    list.appendChild(empty);
+    return;
+  }
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'notif-item' + (item.enabled === false ? ' off' : '');
+    row.dataset.id = item.id;
+
+    const dot = document.createElement('span');
+    dot.className = 'notif-dot';
+    dot.style.background = item.color;
+    dot.style.color = item.color;
+
+    const main = document.createElement('div');
+    main.className = 'notif-item-main';
+    const title = document.createElement('b');
+    title.textContent = item.text;
+    const sub = document.createElement('small');
+    sub.textContent = notifSummaryLine(item);
+    main.append(title, sub);
+
+    const actions = document.createElement('div');
+    actions.className = 'notif-item-actions';
+
+    const sw = document.createElement('label');
+    sw.className = 'switch';
+    sw.title = item.enabled === false ? 'روشن کردن' : 'خاموش کردن';
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.checked = item.enabled !== false;
+    chk.onchange = async e => {
+      const res = await window.settingsApi.toggleNotification(item.id, e.target.checked);
+      if (res && res.ok) {
+        notifData = res;
+        renderNotifList();
+      } else {
+        e.target.checked = !e.target.checked;
+        setNotifStatus(res?.error || 'تغییر وضعیت ناموفق بود.', false);
+      }
+    };
+    const sl = document.createElement('span');
+    sl.className = 'slider';
+    sw.append(chk, sl);
+
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'btn';
+    edit.textContent = 'ویرایش';
+    edit.onclick = () => editNotif(item.id);
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'btn danger';
+    del.textContent = 'حذف';
+    del.onclick = async () => {
+      if (!window.confirm(`یادآور «${item.text}» حذف شود؟`)) return;
+      const res = await window.settingsApi.deleteNotification(item.id);
+      if (res && res.ok) {
+        notifData = res;
+        if (notifEditingId === item.id) resetNotifForm();
+        renderNotifList();
+        renderNotifPalette();
+        renderNotifWeekdays();
+        if (res.warning) setNotifStatus(res.warning, false);
+        else setNotifStatus('یادآور حذف شد.', true);
+      } else {
+        setNotifStatus(res?.error || 'حذف ناموفق بود.', false);
+      }
+    };
+
+    actions.append(sw, edit, del);
+    row.append(dot, main, actions);
+    list.appendChild(row);
+  }
+}
+function editNotif(id) {
+  const item = notifData.notifications.find(n => n.id === id);
+  if (!item) return;
+  notifEditingId = item.id;
+  notifColor = item.color || notifPalette()[0].color;
+  notifDays = new Set(Array.isArray(item.weekdays) ? item.weekdays : []);
+  if ($('notifText')) $('notifText').value = item.text || '';
+  if ($('notifTime')) $('notifTime').value = item.time || '09:00';
+  if ($('notifRepeat')) $('notifRepeat').value = item.repeat || 'once';
+  if ($('notifDate')) $('notifDate').value = item.date || notifToday();
+  if ($('notifMonthDay')) $('notifMonthDay').value = String(item.monthDay || 1);
+  if ($('notifPulse')) $('notifPulse').checked = Boolean(item.pulse);
+  if ($('notifCalendar')) $('notifCalendar').checked = Boolean(item.calendar);
+  renderNotifPalette();
+  renderNotifWeekdays();
+  syncNotifRows();
+  openNotifForm();
+  setNotifStatus('در حال ویرایش «' + item.text + '»', null);
+  $('notifComposerSec')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function loadNotifications() {
+  try {
+    const res = await window.settingsApi.getNotifications();
+    if (!res || !res.ok) return;
+    notifData = res;
+    fillNotifMonthDays();
+    if (!notifFormReady) {
+      notifFormReady = true;
+      resetNotifForm();
+    } else {
+      renderNotifPalette();
+      renderNotifWeekdays();
+      syncNotifRows();
+    }
+    if ($('notifGoogleBadge')) {
+      $('notifGoogleBadge').textContent = res.googleConnected ? 'تقویم: متصل' : 'تقویم: وصل نیست';
+      $('notifGoogleBadge').classList.toggle('ok', Boolean(res.googleConnected));
+    }
+    renderNotifList();
+    syncAzanAvailability();
+  } catch (err) {
+    setNotifStatus('خطا در دریافت یادآورها: ' + ((err && err.message) || err), false);
+  }
+}
+$('notifRepeat')?.addEventListener('change', syncNotifRows);
+$('notifSaveBtn')?.addEventListener('click', async () => {
+  const draft = notifDraft();
+  if (!draft.text) { setNotifStatus('متن اعلان را بنویسید.', false); return; }
+  if (draft.repeat === 'weekly' && !draft.weekdays.length) {
+    setNotifStatus('برای تکرار هفتگی حداقل یک روز را انتخاب کنید.', false);
+    return;
+  }
+  $('notifSaveBtn').disabled = true;
+  setNotifStatus('در حال ذخیره...', null);
+  try {
+    const res = await window.settingsApi.saveNotification(draft);
+    if (!res || !res.ok) {
+      setNotifStatus(res?.error || 'ذخیره ناموفق بود.', false);
+      return;
+    }
+    const wasEditing = Boolean(notifEditingId);
+    notifData = res;
+    renderNotifList();
+    closeNotifForm();
+    setNotifStatus(res.warning || (wasEditing ? 'اعلان ویرایش شد.' : 'اعلان ذخیره شد.'), res.warning ? false : true);
+  } catch (err) {
+    setNotifStatus('خطا: ' + ((err && err.message) || err), false);
+  } finally {
+    $('notifSaveBtn').disabled = false;
+  }
+});
+$('notifTestBtn')?.addEventListener('click', async () => {
+  const draft = notifDraft();
+  if (!draft.text) { setNotifStatus('برای پیش‌نمایش، متن اعلان را بنویسید.', false); return; }
+  setNotifStatus('در حال پخش پیش‌نمایش...', null);
+  try {
+    const res = await window.settingsApi.testNotification(draft);
+    setNotifStatus(res && res.ok ? 'پیش‌نمایش پخش شد: ویجت + ویندوز' + (draft.pulse ? ' + پالس' : '') : (res?.error || 'پیش‌نمایش ناموفق بود.'), Boolean(res && res.ok));
+  } catch (err) {
+    setNotifStatus('خطا: ' + ((err && err.message) || err), false);
+  }
+});
+$('notifCancelBtn')?.addEventListener('click', closeNotifForm);
+$('notifNewBtn')?.addEventListener('click', () => {
+  resetNotifForm();
+  openNotifForm();
+});
+
+loadAll().then(() => { refreshUpdateInfo(); loadNotifications(); });

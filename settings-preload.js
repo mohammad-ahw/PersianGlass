@@ -4,6 +4,12 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('settingsApi', {
   getAll: () => ipcRenderer.invoke('settings:get'),
+  // User-created notifications: text, colour, recurrence and optional Google Calendar event.
+  getNotifications: () => ipcRenderer.invoke('notifications:list'),
+  saveNotification: payload => ipcRenderer.invoke('notifications:save', payload),
+  deleteNotification: id => ipcRenderer.invoke('notifications:delete', id),
+  toggleNotification: (id, enabled) => ipcRenderer.invoke('notifications:toggle', id, enabled),
+  testNotification: payload => ipcRenderer.invoke('notifications:test', payload),
   // Live preview while dragging (no disk write); update persists on 'change'.
   preview: patch => ipcRenderer.invoke('settings:preview', patch),
   update: patch => ipcRenderer.invoke('settings:update', patch),
@@ -23,20 +29,11 @@ contextBridge.exposeInMainWorld('settingsApi', {
   startGoogleOAuth: (clientId, clientSecret) => ipcRenderer.invoke('google:oauth-start', { clientId, clientSecret }),
   disconnectGoogleOAuth: () => ipcRenderer.invoke('google:oauth-disconnect'),
   testGoogleSync: () => ipcRenderer.invoke('google:sync-now'),
-  // OneDrive & To-Do
-  browseOneDriveFile: () => ipcRenderer.invoke('onedrive:browse-file'),
-  createDefaultOneDriveFile: () => ipcRenderer.invoke('onedrive:create-default'),
-  addLocalTodo: title => ipcRenderer.invoke('onedrive:add-todo', title),
-  startMsOAuth: clientId => ipcRenderer.invoke('onedrive:oauth-start', clientId),
-  disconnectMsOAuth: () => ipcRenderer.invoke('onedrive:oauth-disconnect'),
-  syncOneDriveNow: () => ipcRenderer.invoke('onedrive:sync-now'),
-  listCloudFiles: () => ipcRenderer.invoke('onedrive:cloud-list'),
-  createCloudSample: cloudPath => ipcRenderer.invoke('onedrive:cloud-create-sample', cloudPath),
-  addCloudTodo: (target, title) => ipcRenderer.invoke('onedrive:add-cloud-todo', { target, title }),
   // Developer mode
   testAzanSequence: key => ipcRenderer.invoke('dev:azan-test', key),
   testFlight: () => ipcRenderer.invoke('dev:flight-test'),
   testWorkEndPulse: () => ipcRenderer.invoke('dev:workend-test'),
+  testCalendarReminder: () => ipcRenderer.invoke('dev:calendar-test'),
   stopAzanPreview: () => ipcRenderer.invoke('dev:azan-stop'),
   getAzanLog: () => ipcRenderer.invoke('dev:azan-log'),
   setWeatherPreview: mode => ipcRenderer.invoke('dev:weather-preview', mode),

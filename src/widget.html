@@ -9,6 +9,11 @@
 </head>
 <body>
 <main class="w" id="w">
+ <div class="wall-host" id="wallHost" aria-hidden="true">
+  <div class="wall-blur" id="wallBlur"></div>
+  <div class="lg__tint"></div>
+  <div class="lg__shine"></div>
+ </div>
  <div class="vx-in" aria-hidden="true"><b class="vx-bloom"></b></div>
  <div class="scene"><div class="tint" id="tint"></div><div id="fx"></div><div class="flash" id="fl"></div></div>
  <div class="azl" id="azl"></div>
@@ -19,7 +24,7 @@
   <!-- Section: header -->
   <section class="w-sec" data-sec="header" id="sec-header">
    <button class="hd" id="b1" aria-expanded="false" aria-controls="p1">
-    <div class="hd-top"><div class="date n" id="dt"></div><svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="hd-top"><div class="date n" id="dt"></div><span class="cal-ind" id="calInd" hidden></span><svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg></div>
     <div class="sub n"><span id="gd"></span><span id="wk"></span></div>
    </button>
    <div class="p" id="p1"><div><div class="cal">
@@ -33,6 +38,7 @@
     </div>
     <div class="cal-missing" id="calMissing"></div>
     <div class="g n" id="g"></div>
+    <div class="cal-tip" id="calTip" hidden></div>
     <p class="next n" id="nextRow">تعطیلی بعدی: <strong id="nht" class="hol-next-title"></strong> <span id="nh" class="hol-next-rem"></span></p>
     <div class="g-events n" id="gevents"></div>
    </div></div></div>
@@ -68,12 +74,6 @@
    </div>
   </section>
 
-  <!-- Section: todos -->
-  <section class="w-sec" data-sec="todos" id="sec-todos">
-   <div class="todo-head n"><span>کارها</span><span id="todoCount"></span></div>
-   <div class="todo-list n" id="todoList"></div>
-  </section>
-
   <!-- Section: gmail -->
   <section class="w-sec" data-sec="gmail" id="sec-gmail">
    <div class="g-mail n" id="gmailBar">
@@ -82,6 +82,37 @@
    </div>
   </section>
  </div>
+ <!-- Minimal bottom-edge handle: double-click to toggle Google Tasks -->
+ <div class="tasks-bottom-hit" id="tasksBottomHit"><span class="tasks-bottom-pill"></span></div>
+ <div class="p tasks-drawer" id="pTasks"><div>
+  <div class="tasks-panel" id="tasksPanel">
+   <div class="tasks-notice" id="tasksNotice" hidden></div>
+   <div class="tasks-items" id="tasksItems"></div>
+   <form class="tasks-add" id="tasksAddForm">
+    <input type="text" class="tasks-input" id="tasksInput" placeholder="تسک جدید..." maxlength="240" autocomplete="off">
+    <button type="button" class="tasks-tag-btn" id="tasksTagBtn" title="انتخاب تگ رنگی" aria-label="تگ رنگی"></button>
+    <button type="button" class="tasks-icon-btn" id="tasksRemToggleBtn" title="یادآور تقویم گوگل" aria-label="یادآور"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8.5" r="5.2"/><path d="M8 5.8v2.9l1.8 1.2M5.2 2.2L3.5 3.6M10.8 2.2l1.7 1.4"/></svg></button>
+    <button type="submit" class="tasks-add-btn" id="tasksAddBtn" title="افزودن">+</button>
+   </form>
+   <div class="tasks-tag-menu" id="tasksTagMenu" hidden></div>
+   <div class="tasks-jalali-pop" id="tasksJalaliPop" hidden>
+    <div class="tasks-jalali-head">
+     <div class="ch-nav">
+      <button type="button" class="cal-btn" id="remCalPrev" title="ماه قبل">›</button>
+      <span class="n" id="remCalMonth"></span>
+      <button type="button" class="cal-btn" id="remCalNext" title="ماه بعد">‹</button>
+     </div>
+     <div class="tasks-time-wrap n">
+      <input type="number" class="tasks-time-in" id="remHourIn" min="0" max="23" value="18" aria-label="ساعت">
+      <span>:</span>
+      <input type="number" class="tasks-time-in" id="remMinIn" min="0" max="59" value="00" aria-label="دقیقه">
+      <button type="button" class="tasks-chip primary" id="tasksRemindSaveBtn">ثبت</button>
+     </div>
+    </div>
+    <div class="g n tasks-jalali-grid" id="remCalGrid"></div>
+   </div>
+  </div>
+ </div></div>
 </main>
 <div class="vx-halo" aria-hidden="true"></div>
 <div class="vx-fly" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>

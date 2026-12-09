@@ -25,11 +25,15 @@
    </button>
    <button data-tab="time">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-    <span>شهر، زمان و اذان</span>
+    <span>شهر، هوا و زمان</span>
    </button>
    <button data-tab="sync">
     <svg viewBox="0 0 24 24"><path d="M12 3v3m0 12v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M3 12h3m12 0h3"/><circle cx="12" cy="12" r="4"/></svg>
     <span>اتصال‌ها و سیستم</span>
+   </button>
+   <button data-tab="notifications">
+    <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0"/></svg>
+    <span>اعلان‌ها</span>
    </button>
    <button data-tab="dev">
     <svg viewBox="0 0 24 24"><path d="M8 6l-4 6 4 6M16 6l4 6-4 6M13 4l-2 16"/></svg>
@@ -45,6 +49,10 @@
      <div class="row" id="rowGlassOpacity">
       <div class="lbl">میزان شفافیت<small>از ۰٪ (کاملاً شفاف) تا ۸۸٪ (تیره‌تر)</small></div>
       <div class="range-ctrl"><span class="badge-val" id="glassOpacityVal"></span><input type="range" id="glassOpacity" min="0" max="88"></div>
+     </div>
+     <div class="row" id="rowGlassFrost">
+      <div class="lbl">میزان ماتی شیشه<small>از ۰٪ (شیشه صاف) تا ۱۰۰٪ (مات کامل)</small></div>
+      <div class="range-ctrl"><span class="badge-val" id="glassFrostVal"></span><input type="range" id="glassFrost" min="0" max="100"></div>
      </div>
      <div class="row">
       <div class="lbl">کنترل خودکار کنتراست<small>فقط روی والپیپر روشن با شفافیت کم؛ پرده اعمال‌شده: <span id="contrastApplied" class="badge-val">—</span></small></div>
@@ -189,7 +197,8 @@
     </div>
     <div class="hint-faint">دادهٔ هوا از Open-Meteo می‌آید و این سرویس webhook ندارد؛ کمترین بازهٔ ممکن ۱ دقیقه است (خودِ منبع هم حدوداً هر ۱۵ دقیقه به‌روز می‌شود) و با برگشتن از خواب یا اتصال مجدد شبکه هم فوراً تازه می‌شود.</div>
 
-    <div class="sec">
+    <div class="hint-faint is-hidden" id="azanDisabledNotice">بخش اذان در «چیدمان و افکت» خاموش است؛ تنظیمات و اعلان‌های اذان پنهان شده‌اند. برای برگرداندن، بخش اذان را در آن تب روشن کنید.</div>
+    <div class="sec" id="azanSettingsSec">
      <div class="sec-title">اوقات شرعی و هشدارها</div>
      <div class="row">
       <div class="lbl">روش محاسبه اوقات شرعی</div>
@@ -243,7 +252,7 @@
       <label class="toggle-cell"><span>محاسبه خودکار شروع (لود شدن ویجت − ۳ دقیقه)</span><span class="switch"><input type="checkbox" id="workAutoStart"><span class="slider"></span></span></label>
      </div>
      <div class="status" id="workSessionInfo"></div>
-     <div class="hint-faint">پایان کار ثابت است: ۹ ساعت بعد از شروع (مثلاً ۸:۰۰ تا ۱۷:۰۰) و تا یک ساعت بعد از پایان، ویجت «پایان ساعت کاری» نشان می‌دهد. در حالت خودکار، هنگام لود شدن ویجت ساعت سیستم خوانده می‌شود، ۳ دقیقه از آن کم می‌شود و تا پایان روز همان مقدار می‌ماند؛ ساعت شروعِ دستی فقط وقتی به کار می‌رود که محاسبه خودکار خاموش باشد.</div>
+     <div class="hint-faint">پایان کار ثابت است: ۹ ساعت بعد از شروع (مثلاً ۸:۰۰ تا ۱۷:۰۰) و بعد از پایان، تا ۱۸:۴۰ ویجت «پایان ساعت کاری» نشان می‌دهد. «خارج از ساعت کاری» فقط قبل از ۷:۰۰ و از ۱۸:۴۰ به بعد نمایش داده می‌شود. در حالت خودکار، هنگام لود شدن ویجت ساعت سیستم خوانده می‌شود، ۳ دقیقه از آن کم می‌شود و تا پایان روز همان مقدار می‌ماند؛ ساعت شروعِ دستی فقط وقتی به کار می‌رود که محاسبه خودکار خاموش باشد.</div>
      <div class="row">
       <div class="lbl">تعطیلات آخر هفته و بسته‌شدن خودکار</div>
       <div class="fx-gap6">
@@ -258,7 +267,7 @@
    <section class="tab" id="tab-sync">
     <div class="sec">
      <div class="sec-title">
-      <span>حساب گوگل (Gmail + Calendar)</span>
+      <span>حساب گوگل (Gmail + Calendar + Tasks)</span>
       <span class="pill-status" id="oauthStatus">متصل نیست</span>
      </div>
      <div class="row">
@@ -298,59 +307,6 @@
     </div>
 
     <div class="sec">
-     <div class="sec-title">
-      <span>مایکروسافت (To Do + OneDrive)</span>
-      <span class="pill-status" id="msStatus">متصل نیست</span>
-     </div>
-     <div class="row">
-      <div class="fx-wrap">
-       <button class="btn primary" id="msConnectBtn">ورود در مرورگر</button>
-       <button class="btn" id="quickLocalOneDriveBtn" title="سینک خودکار با پوشه OneDrive ویندوز بدون نیاز به هیچ کلید">اتصال پوشه OneDrive (بدون کلید)</button>
-       <button class="btn" id="msSyncBtn">همگام‌سازی</button>
-       <button class="btn danger" id="msDisconnectBtn">قطع</button>
-      </div>
-      <span class="status" id="oneDriveSyncMsg"></span>
-     </div>
-     <div class="fx-gap6">
-      <input type="text" id="quickTodoInput" placeholder="افزودن کار جدید مستقیم به To Do یا OneDrive...">
-      <select id="quickTodoTarget" class="w-116">
-       <option value="ms-todo">To Do</option>
-       <option value="onedrive-cloud">OneDrive</option>
-       <option value="onedrive-local">لوکال</option>
-      </select>
-      <button class="btn" id="addTodoBtn">+ ثبت</button>
-     </div>
-     <div class="toggle-grid">
-      <label class="toggle-cell"><span>سینک MS To Do</span><span class="switch"><input type="checkbox" id="syncMsToDo"><span class="slider"></span></span></label>
-      <label class="toggle-cell"><span>سینک فایل کلاد</span><span class="switch"><input type="checkbox" id="syncOneDriveCloud"><span class="slider"></span></span></label>
-      <label class="toggle-cell"><span>نمایش انجام‌شده‌ها</span><span class="switch"><input type="checkbox" id="showDoneTodos"><span class="slider"></span></span></label>
-      <div class="toggle-cell"><span>تعداد کارها</span><select id="maxTodosShown" class="sel-compact"><option value="2">۲</option><option value="4">۴</option><option value="6">۶</option><option value="8">۸</option></select></div>
-     </div>
-     <details class="drawer" id="msDrawer">
-      <summary>کلید رایگان Azure (برای ورود مرورگر) و تنظیمات فایل OneDrive</summary>
-      <div class="drawer-body">
-       <small class="hint-faint">رایگان در Azure App Registration: پلتفرم Mobile &amp; Desktop با Redirect آدرس http://127.0.0.1 و Allow public client flows = Yes.</small>
-       <div class="fx-gap6">
-        <input type="text" id="msClientId" placeholder="Azure Application (Client) ID...">
-        <button class="btn" id="azurePortalBtn">ساخت کلید رایگان Azure</button>
-       </div>
-       <div class="fx-gap6">
-        <input type="text" id="oneDriveCloudPath" placeholder="widget-todo.md">
-        <button class="btn" id="listCloudBtn">لیست کلاد</button>
-        <button class="btn" id="createCloudBtn">ساخت کلاد</button>
-       </div>
-       <div class="search-pop" id="cloudFileChips"></div>
-       <div class="fx-gap6">
-        <input type="text" id="oneDriveLocalPath" placeholder="مسیر فایل محلی (اختیاری)...">
-        <button class="btn" id="browseTodoBtn">انتخاب</button>
-        <button class="btn" id="createTodoBtn">نمونه</button>
-       </div>
-       <div class="status" id="oneDriveDirHint"></div>
-      </div>
-     </details>
-    </div>
-
-    <div class="sec">
      <div class="sec-title">سیستم و نگهداری</div>
      <div class="row">
       <div class="lbl">نمایشگر هدف (گوشه بالا-راست)</div>
@@ -383,7 +339,85 @@
     </div>
    </section>
 
-   <!-- TAB 5: DEVELOPER MODE -->
+   <!-- TAB 5: CUSTOM NOTIFICATIONS -->
+   <section class="tab" id="tab-notifications">
+    <div class="sec">
+     <div class="sec-title">
+      <span>اعلان‌های خود ویجت</span>
+      <span class="pill-status" id="sysNotifCount">۰</span>
+     </div>
+     <div class="hint-faint">هر کدام را می‌توانید همین‌جا روشن یا خاموش کنید. اگر بخش اذان در «چیدمان و افکت» خاموش شود، اعلان‌های اذان هم پنهان می‌شوند.</div>
+     <div id="systemNotifList" class="notif-list"></div>
+     <div class="hint-faint is-hidden" id="sysNotifAzanHint">بخش اذان در «چیدمان و افکت» خاموش است؛ اعلان‌های اذان نمایش داده نمی‌شوند.</div>
+    </div>
+
+    <div class="sec" id="notifComposerSec">
+     <div class="sec-title">
+      <span>اعلان سفارشی جدید</span>
+      <span class="pill-status" id="notifGoogleBadge">تقویم: نامشخص</span>
+     </div>
+     <div class="fx-wrap">
+      <button class="btn primary" id="notifNewBtn">+ اعلان جدید</button>
+     </div>
+     <div id="notifForm" hidden>
+      <div class="hint-faint">یک متن، هم‌زمان در ویجت و ویندوز نمایش داده می‌شود. رنگ انتخابی هم روی خط ویجت و هم روی پالس تمام‌صفحه اعمال می‌شود.</div>
+      <div class="row">
+       <div class="lbl">متن اعلان<small>همان متنی که در ویجت و نوتیف ویندوز دیده می‌شود</small></div>
+       <input type="text" id="notifText" maxlength="300" placeholder="مثلاً: دارو / تماس با علی / زنگ ورزش" class="w-220">
+      </div>
+      <div class="row">
+       <div class="lbl">رنگ اعلان و پالس<small>از طیف رنگی اعلان‌های خود ویجت</small></div>
+       <div id="notifPalette" class="notif-palette"></div>
+      </div>
+      <div class="row">
+       <div class="lbl">ساعت اعلان</div>
+       <input type="time" id="notifTime" value="09:00" class="w-128">
+      </div>
+      <div class="row">
+       <div class="lbl">تکرار</div>
+       <select id="notifRepeat" class="w-220">
+        <option value="once">یک‌بار</option>
+        <option value="daily">روزانه</option>
+        <option value="weekly">هفتگی</option>
+        <option value="monthly">ماهانه</option>
+       </select>
+      </div>
+      <div class="row" id="notifDateRow">
+       <div class="lbl">تاریخ</div>
+       <input type="date" id="notifDate" class="w-128">
+      </div>
+      <div class="row" id="notifWeekRow">
+       <div class="lbl">روزهای هفته<small>هر روزی را که می‌خواهید انتخاب کنید</small></div>
+       <div id="notifWeekdays" class="notif-weekdays"></div>
+      </div>
+      <div class="row" id="notifMonthRow">
+       <div class="lbl">روز ماه</div>
+       <select id="notifMonthDay" class="w-128"></select>
+      </div>
+      <div class="toggle-grid">
+       <label class="toggle-cell"><span>پالس تمام‌صفحه (هم‌رنگ)</span><span class="switch"><input type="checkbox" id="notifPulse"><span class="slider"></span></span></label>
+       <label class="toggle-cell"><span>افزودن به تقویم گوگل</span><span class="switch"><input type="checkbox" id="notifCalendar"><span class="slider"></span></span></label>
+      </div>
+      <div class="fx-wrap">
+       <button class="btn primary" id="notifSaveBtn">ذخیره اعلان</button>
+       <button class="btn" id="notifTestBtn">پیش‌نمایش</button>
+       <button class="btn" id="notifCancelBtn">بستن</button>
+      </div>
+     </div>
+     <div class="status" id="notifStatus"></div>
+    </div>
+
+    <div class="sec">
+     <div class="sec-title">
+      <span>اعلان‌های سفارشی من</span>
+      <span class="pill-status" id="notifCount">۰</span>
+     </div>
+     <div class="hint-faint">اعلان‌های یک‌باره بعد از اجرا خودکار خاموش می‌شوند؛ اعلان‌های دوره‌ای تا وقتی خودتان خاموششان نکنید فعال می‌مانند.</div>
+     <div id="notifList" class="notif-list"></div>
+    </div>
+   </section>
+
+   <!-- TAB 6: DEVELOPER MODE -->
    <section class="tab" id="tab-dev">
     <div class="sec">
      <div class="sec-title">تست هشدار اذان</div>
@@ -392,12 +426,14 @@
       <button class="btn primary" id="testAzanBtn">پخش سکانس اذان (نوبت بعدی)</button>
       <button class="btn" id="testFlightBtn">تست اعلان پرواز</button>
       <button class="btn" id="testWorkEndBtn">تست پالس پایان ساعت کاری (سبز)</button>
+      <button class="btn" id="testCalendarBtn">تست یادآور تقویم گوگل</button>
       <button class="btn" id="stopAzanBtn">توقف</button>
       <button class="btn" id="azanLogDirBtn">پوشهٔ لاگ</button>
      </div>
      <div class="status" id="testAzanStatus"></div>
      <div class="status" id="testWorkEndStatus"></div>
      <div class="status" id="testFlightStatus"></div>
+     <div class="status" id="testCalendarStatus"></div>
      <div class="hint-faint">پالس پایان ساعت کاری دقیقاً همان ساختار اذان است، با رنگ سبز: ویجت ۵ ثانیه روی پنجره‌ها + پالس تمام‌صفحه + ناپدید شدن + درخشش سبز ۵ دقیقه‌ای. خودکار ۵ دقیقه قبل از پایان ساعت کاری و فقط در روزهای کاری پخش می‌شود.</div>
      <pre class="dev-log" id="devAzanLog"></pre>
     </div>

@@ -123,7 +123,8 @@ function startGoogleOAuth(clientId, clientSecret, openExternal) {
       authUrl.searchParams.set('response_type', 'code');
       authUrl.searchParams.set('scope', [
         'https://www.googleapis.com/auth/gmail.readonly',
-        'https://www.googleapis.com/auth/calendar.readonly',
+        'https://www.googleapis.com/auth/calendar.events',
+        'https://www.googleapis.com/auth/tasks',
         'https://www.googleapis.com/auth/userinfo.email',
       ].join(' '));
       authUrl.searchParams.set('code_challenge', challenge);
@@ -203,20 +204,50 @@ async function fetchGoogleOAuthData(auth, now, timeZone = 'Asia/Tehran') {
     }
   } catch {}
 
-  // 2. Google Calendar events for the city's today
+  // 2. Google Calendar events across a ~90-day window (-32d .. +62d) so the expanded Persian
+  //    calendar grid can show indicators & tooltips for the whole month, while today+tomorrow feed
+  //    the widget and upcoming events feed the reminder engine.
   const events = [];
   try {
     const clock = calendar.cityClock(timeZone, now);
-    const { dayStartMs, dayEndMs } = getCityDayBoundsUtc(clock);
-    const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${encodeURIComponent(new Date(dayStartMs).toISOString())}&timeMax=${encodeURIComponent(new Date(dayEndMs - 1000).toISOString())}&singleEvents=true&orderBy=startTime&maxResults=8`;
+    const { dayStartMs } = getCityDayBoundsUtc(clock);
+    const windowStartMs = dayStartMs - 32 * 86400000;
+    const windowEndMs = dayStartMs + 62 * 86400000;
+    const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${encodeURIComponent(new Date(windowStartMs).toISOString())}&timeMax=${encodeURIComponent(new Date(windowEndMs).toISOString())}&singleEvents=true&orderBy=startTime&maxResults=250`;
     const cal = await fetchJson(url, { headers });
     for (const ev of (cal?.items || [])) {
+      const allDay = Boolean(ev.start?.date && !ev.start?.dateTime);
+      let startMs = 0;
+      let endMs = 0;
+      let startDate = '';
       let timeStr = '';
-      if (ev.start?.dateTime) {
-        const sc = calendar.cityClock(timeZone, new Date(ev.start.dateTime));
+      if (allDay) {
+        const parts = String(ev.start.date).slice(0, 10).split('-').map(Number);
+        const [y, m, d] = parts;
+        if (!y || !m || !d) continue;
+        startMs = getCityDayBoundsUtc({ y, m, d, timeZone }).dayStartMs;
+        endMs = startMs + 86400000;
+        startDate = String(ev.start.date).slice(0, 10);
+      } else if (ev.start?.dateTime) {
+        startMs = Date.parse(ev.start.dateTime);
+        if (!Number.isFinite(startMs)) continue;
+        const parsedEnd = ev.end?.dateTime ? Date.parse(ev.end.dateTime) : NaN;
+        endMs = Number.isFinite(parsedEnd) && parsedEnd > startMs ? parsedEnd : startMs;
+        const sc = calendar.cityClock(timeZone, new Date(startMs));
+        startDate = sc.isoDate;
         timeStr = `${String(sc.hh).padStart(2, '0')}:${String(sc.mm).padStart(2, '0')}`;
+      } else {
+        continue;
       }
-      events.push({ title: String(ev.summary || '(بدون عنوان)'), time: timeStr });
+      events.push({
+        id: String(ev.id || ''),
+        title: String(ev.summary || '(بدون عنوان)'),
+        time: timeStr,
+        allDay,
+        startMs,
+        endMs,
+        startDate,
+      });
     }
   } catch {}
 
@@ -418,10 +449,351 @@ function fetchGmailImapUnread(email, appPassword) {
   });
 }
 
+// ---- Google Tasks + Subtasks + Calendar Reminder ----
+
+function isInsufficientScopeError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('insufficient') || msg.includes('scope') || msg.includes('403');
+}
+
+function normalizeTaskItem(item, listId) {
+  return {
+    id: String(item.id || ''),
+    listId: String(listId || '@default'),
+    parent: item.parent ? String(item.parent) : '',
+    title: String(item.title || '').trim() || '(بدون عنوان)',
+    notes: String(item.notes || '').trim(),
+    status: item.status === 'completed' ? 'completed' : 'needsAction',
+    completed: item.status === 'completed',
+    due: item.due ? String(item.due).slice(0, 10) : '',
+    updated: item.updated || '',
+    position: item.position || '',
+  };
+}
+
+const DEDICATED_TASK_LIST_NAME = 'MSI PC';
+
+async function fetchGoogleTasksData(auth, preferredListId = '') {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) {
+    return { auth: fresh, lists: [], tasks: [], activeListId: '@default', scopeMissing: false };
+  }
+  const headers = { Authorization: `Bearer ${fresh.accessToken}` };
+  try {
+    const listsRes = await fetchJson('https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=50', { headers });
+    const lists = (listsRes?.items || []).map(l => ({ id: String(l.id), title: String(l.title || 'لیست') }));
+    let target = lists.find(l => l.title.trim().toLowerCase() === DEDICATED_TASK_LIST_NAME.toLowerCase());
+    if (!target && preferredListId && lists.some(l => l.id === preferredListId)) {
+      target = lists.find(l => l.id === preferredListId);
+    }
+    if (!target) {
+      try {
+        const created = await fetchJson('https://tasks.googleapis.com/tasks/v1/users/@me/lists', {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: DEDICATED_TASK_LIST_NAME }),
+        });
+        if (created?.id) {
+          target = { id: String(created.id), title: String(created.title || DEDICATED_TASK_LIST_NAME) };
+          lists.push(target);
+        }
+      } catch {}
+    }
+    const activeListId = target?.id || lists[0]?.id || '@default';
+    const tasksUrl = `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(activeListId)}/tasks?showCompleted=true&showHidden=false&maxResults=100`;
+    const tasksRes = await fetchJson(tasksUrl, { headers });
+    const tasks = (tasksRes?.items || [])
+      .filter(it => !it.deleted && (it.title || '').trim())
+      .map(it => normalizeTaskItem(it, activeListId));
+    // Active tasks first (by position), completed tasks at bottom
+    tasks.sort((a, b) => {
+      if (a.completed !== b.completed) return a.completed ? 1 : -1;
+      return String(a.position).localeCompare(String(b.position));
+    });
+    return { auth: fresh, lists, tasks, activeListId, scopeMissing: false };
+  } catch (err) {
+    if (isInsufficientScopeError(err)) {
+      return { auth: fresh, lists: [], tasks: [], activeListId: '@default', scopeMissing: true };
+    }
+    throw err;
+  }
+}
+
+async function createGoogleTask(auth, listId = '@default', { title, notes = '', due = '', parent = '' } = {}) {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) throw new Error('حساب گوگل متصل نیست.');
+  const body = {
+    title: String(title || '').trim(),
+  };
+  if (notes && String(notes).trim()) body.notes = String(notes).trim();
+  if (due && /^\d{4}-\d{2}-\d{2}$/.test(due)) {
+    body.due = `${due}T00:00:00.000Z`;
+  }
+  const qs = parent ? `?parent=${encodeURIComponent(parent)}` : '';
+  const created = await fetchJson(`https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks${qs}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${fresh.accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { auth: fresh, task: normalizeTaskItem(created, listId) };
+}
+
+async function updateGoogleTask(auth, listId = '@default', taskId, patch = {}) {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) throw new Error('حساب گوگل متصل نیست.');
+  const url = `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`;
+  const body = {};
+  if (typeof patch.title === 'string') body.title = patch.title.trim();
+  if (typeof patch.completed === 'boolean') {
+    body.status = patch.completed ? 'completed' : 'needsAction';
+    if (!patch.completed) body.completed = null;
+  }
+  if ('due' in patch) {
+    body.due = patch.due && /^\d{4}-\d{2}-\d{2}$/.test(patch.due) ? `${patch.due}T00:00:00.000Z` : null;
+  }
+  if ('notes' in patch) {
+    body.notes = String(patch.notes || '').trim();
+  }
+  const updated = await fetchJson(url, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${fresh.accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { auth: fresh, task: normalizeTaskItem(updated, listId) };
+}
+
+async function deleteGoogleTask(auth, listId = '@default', taskId) {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) throw new Error('حساب گوگل متصل نیست.');
+  const url = `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(url, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${fresh.accessToken}` },
+      signal: ctrl.signal,
+    });
+    if (!res.ok && res.status !== 204 && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+    return { auth: fresh, ok: true };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function clearCompletedGoogleTasks(auth, listId = '@default') {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) throw new Error('حساب گوگل متصل نیست.');
+  const url = `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/clear`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${fresh.accessToken}` },
+      signal: ctrl.signal,
+    });
+    if (!res.ok && res.status !== 204) throw new Error(`HTTP ${res.status}`);
+    return { auth: fresh, ok: true };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Creates a Google Calendar event with popup reminders (15m & 5m before) linked to a task.
+ */
+async function createCalendarReminderEvent(auth, { title, notes = '', startIso, timeZone = 'Asia/Tehran' } = {}) {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) throw new Error('حساب گوگل متصل نیست.');
+  const startMs = Date.parse(startIso);
+  if (!Number.isFinite(startMs)) throw new Error('زمان یادآور معتبر نیست.');
+  const endMs = startMs + 30 * 60 * 1000;
+  const body = {
+    summary: `یادآور تسک: ${String(title || '').trim()}`,
+    description: notes ? `${notes}\n\nایجاد شده از تسک‌های Persian Glass Widget` : 'ایجاد شده از تسک‌های Persian Glass Widget',
+    start: { dateTime: new Date(startMs).toISOString(), timeZone },
+    end: { dateTime: new Date(endMs).toISOString(), timeZone },
+    reminders: {
+      useDefault: false,
+      overrides: [
+        { method: 'popup', minutes: 15 },
+        { method: 'popup', minutes: 5 },
+      ],
+    },
+  };
+  const created = await fetchJson('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${fresh.accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { auth: fresh, event: created };
+}
+
+function addMinutesLocal(localIso, minutes) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(localIso || ''));
+  if (!m) throw new Error('زمان رویداد معتبر نیست.');
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0)));
+  dt.setUTCMinutes(dt.getUTCMinutes() + minutes);
+  const pad = n => String(n).padStart(2, '0');
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}T${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}:00`;
+}
+
+function customCalendarBody({ text, startIso, timeZone, rule }) {
+  const clean = String(text || '').trim();
+  if (!clean) throw new Error('متن رویداد خالی است.');
+  const start = String(startIso || '');
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(start)) throw new Error('زمان رویداد معتبر نیست.');
+  const startLocal = start.length === 16 ? `${start}:00` : start;
+  const body = {
+    summary: `یادآور: ${clean}`,
+    description: 'یادآور سفارشی ساخته‌شده در Persian Glass Widget',
+    start: { dateTime: startLocal, timeZone: timeZone || 'Asia/Tehran' },
+    end: { dateTime: addMinutesLocal(startLocal, 15), timeZone: timeZone || 'Asia/Tehran' },
+    reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 0 }] },
+  };
+  if (rule) body.recurrence = [rule];
+  return body;
+}
+
+async function createCustomCalendarEvent(auth, opts = {}) {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) throw new Error('حساب گوگل متصل نیست.');
+  const created = await fetchJson('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${fresh.accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(customCalendarBody(opts)),
+  });
+  return { auth: fresh, event: created };
+}
+
+async function updateCustomCalendarEvent(auth, eventId, opts = {}) {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) throw new Error('حساب گوگل متصل نیست.');
+  const id = String(eventId || '').trim();
+  if (!id) throw new Error('شناسه رویداد تقویم موجود نیست.');
+  const body = customCalendarBody(opts);
+  // An omitted recurrence on PATCH would leave an old weekly/monthly rule in place, so an edit to
+  // one-time must send an explicit empty array.
+  if (!opts.rule) body.recurrence = [];
+  const updated = await fetchJson(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${fresh.accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { auth: fresh, event: updated };
+}
+
+async function deleteCustomCalendarEvent(auth, eventId) {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) throw new Error('حساب گوگل متصل نیست.');
+  const id = String(eventId || '').trim();
+  if (!id) return { auth: fresh, ok: true };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${fresh.accessToken}` },
+      signal: ctrl.signal,
+    });
+    if (!res.ok && res.status !== 404 && res.status !== 410) throw new Error(`HTTP ${res.status}`);
+    return { auth: fresh, ok: true };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function createGoogleTaskList(auth, title) {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) throw new Error('حساب گوگل متصل نیست.');
+  const clean = String(title || '').trim();
+  if (!clean) throw new Error('نام لیست نمی‌تواند خالی باشد.');
+  const created = await fetchJson('https://tasks.googleapis.com/tasks/v1/users/@me/lists', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${fresh.accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: clean }),
+  });
+  return { auth: fresh, list: { id: String(created.id), title: String(created.title || clean) } };
+}
+
+async function deleteGoogleTaskList(auth, listId) {
+  const fresh = await ensureFreshToken(auth);
+  if (!fresh?.accessToken) throw new Error('حساب گوگل متصل نیست.');
+  const cleanId = String(listId || '').trim();
+  if (!cleanId || cleanId === '@default') throw new Error('لیست پیش‌فرض قابل حذف نیست.');
+  const url = `https://tasks.googleapis.com/tasks/v1/users/@me/lists/${encodeURIComponent(cleanId)}`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(url, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${fresh.accessToken}` },
+      signal: ctrl.signal,
+    });
+    if (!res.ok && res.status !== 204 && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+    return { auth: fresh, ok: true };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Deletes a task together with all of its subtasks (Google Tasks allows one level of nesting).
+ * Subtasks are removed first so nothing is left orphaned in the list.
+ */
+async function deleteGoogleTaskTree(auth, listId = '@default', taskId) {
+  let fresh = auth;
+  let items = [];
+  try {
+    const token = await ensureFreshToken(auth);
+    if (token?.accessToken) {
+      fresh = token;
+      const url = `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks?showCompleted=true&showHidden=true&maxResults=100`;
+      const res = await fetchJson(url, { headers: { Authorization: `Bearer ${fresh.accessToken}` } });
+      items = (res?.items || []).map(it => ({
+        id: String(it.id || ''),
+        parent: it.parent ? String(it.parent) : '',
+      }));
+    }
+  } catch {}
+  const ids = [String(taskId)];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const it of items) {
+      if (it.parent && ids.includes(it.parent) && !ids.includes(it.id)) {
+        ids.push(it.id);
+        changed = true;
+      }
+    }
+  }
+  for (const id of ids.slice(1)) {
+    try {
+      const r = await deleteGoogleTask(fresh, listId, id);
+      if (r?.auth) fresh = r.auth;
+    } catch {}
+  }
+  const result = await deleteGoogleTask(fresh, listId, taskId);
+  return { ...result, deletedIds: ids };
+}
+
 module.exports = {
   startGoogleOAuth,
   fetchGoogleOAuthData,
   parseIcsEventsForDate,
   fetchCalendarIcsEvents,
   fetchGmailImapUnread,
+  fetchGoogleTasksData,
+  createGoogleTask,
+  updateGoogleTask,
+  deleteGoogleTask,
+  deleteGoogleTaskTree,
+  clearCompletedGoogleTasks,
+  createGoogleTaskList,
+  deleteGoogleTaskList,
+  createCalendarReminderEvent,
+  createCustomCalendarEvent,
+  updateCustomCalendarEvent,
+  deleteCustomCalendarEvent,
 };

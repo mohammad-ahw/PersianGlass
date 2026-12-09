@@ -9,7 +9,7 @@
  * test/settings-schema.test.js fails if the UI, the payload and this table drift apart.
  */
 
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 
 /**
  * type:     'bool' | 'num' | 'enum' | 'str' | 'obj' | 'arr' | 'secret'
@@ -22,8 +22,9 @@ const SCHEMA_VERSION = 17;
  */
 const SCHEMA = {
   // ---- appearance / glass layer ----
-  // The matte/liquid backdrop, its on/off switch and its strength sliders are gone: the card
-  // paints one fixed glass recipe, the same one the settings panel uses.
+  // The card paints its own glass in CSS (a frozen slice of the wallpaper behind it), so there is
+  // one glass look with two sliders: frost strength here and the card opacity below.
+  glassFrost: { type: 'num', min: 0, max: 100, default: 55, uiId: 'glassFrost', consumer: 'renderer' },
   glassOpacity: { type: 'num', min: 0, max: 88, default: 28, uiId: 'glassOpacity', consumer: 'renderer' },
   glassBorderAlpha: { type: 'num', min: 0, max: 65, default: 22, uiId: 'glassBorderAlpha', consumer: 'renderer' },
   glassSheen: { type: 'bool', default: true, uiId: 'glassSheen', consumer: 'renderer' },
@@ -44,8 +45,8 @@ const SCHEMA = {
   shadowMode: { type: 'enum', values: ['soft', 'strong', 'none'], default: 'soft', uiId: 'shadowMode', consumer: 'renderer' },
 
   // ---- sections ----
-  sectionOrder: { type: 'arr', default: ['header', 'weather', 'azan', 'todos', 'gmail'], uiId: 'sectionOrderList', consumer: 'renderer' },
-  sectionsEnabled: { type: 'obj', default: { header: true, weather: true, azan: true, todos: false, gmail: false }, consumer: 'renderer' },
+  sectionOrder: { type: 'arr', default: ['header', 'weather', 'azan', 'gmail'], uiId: 'sectionOrderList', consumer: 'renderer' },
+  sectionsEnabled: { type: 'obj', default: { header: true, weather: true, azan: true, gmail: false }, consumer: 'renderer' },
   showGearIcon: { type: 'bool', default: true, uiId: 'showGearIcon', consumer: 'renderer' },
   showDividers: { type: 'bool', default: true, uiId: 'showDividers', consumer: 'renderer' },
   showGregorianDate: { type: 'bool', default: true, uiId: 'showGregorianDate', consumer: 'renderer' },
@@ -54,8 +55,6 @@ const SCHEMA = {
   showDailyForecast: { type: 'bool', default: true, uiId: 'showDailyForecast', consumer: 'renderer' },
   showAzanClock: { type: 'bool', default: true, uiId: 'showAzanClock', consumer: 'renderer' },
   showWorkCounter: { type: 'bool', default: true, uiId: 'showWorkCounter', consumer: 'renderer' },
-  showDoneTodos: { type: 'bool', default: false, uiId: 'showDoneTodos', consumer: 'renderer' },
-  maxTodosShown: { type: 'num', min: 1, max: 20, default: 4, uiId: 'maxTodosShown', consumer: 'renderer' },
 
   // ---- scene fx ----
   fxMode: { type: 'enum', values: ['full', 'subtle', 'tint', 'off'], default: 'full', uiId: 'fxMode', consumer: 'renderer' },
@@ -75,6 +74,9 @@ const SCHEMA = {
   notifyAzanEnabled: { type: 'bool', default: true, uiId: 'notifyAzanEnabled', consumer: 'main' },
   notifyBeforeAzan: { type: 'bool', default: false, uiId: 'notifyBeforeAzan', consumer: 'main' },
   azanScreenPulse: { type: 'bool', default: true, uiId: 'azanScreenPulse', consumer: 'main' },
+  notifyWorkEndEnabled: { type: 'bool', default: true, consumer: 'main' },
+  notifyFlightEnabled: { type: 'bool', default: true, consumer: 'main' },
+  notifyCalendarEnabled: { type: 'bool', default: true, consumer: 'main' },
   workStart: { type: 'num', min: 0, max: 1439, default: 420, uiId: 'workStartTime', consumer: 'renderer' },
   // Automatic start = the first widget launch of the day − 3 minutes (persisted for the day);
   // the end is always +9 hours.
@@ -100,21 +102,11 @@ const SCHEMA = {
   googleOAuthEnc: { type: 'secret', default: '', consumer: 'main' },
   googleOAuthEmail: { type: 'str', default: '', maxLen: 200, consumer: 'main' },
 
-  // ---- Microsoft / OneDrive ----
-  msClientId: { type: 'str', default: '', maxLen: 200, uiId: 'msClientId', consumer: 'main' },
-  msOAuthEnc: { type: 'secret', default: '', consumer: 'main' },
-  msOAuthEmail: { type: 'str', default: '', maxLen: 200, consumer: 'main' },
-  oneDriveLocalPath: { type: 'str', default: '', maxLen: 500, uiId: 'oneDriveLocalPath', consumer: 'main' },
-  oneDriveCloudPath: { type: 'str', default: 'widget-todo.md', maxLen: 200, uiId: 'oneDriveCloudPath', consumer: 'main' },
-  syncMsToDo: { type: 'bool', default: true, uiId: 'syncMsToDo', consumer: 'main' },
-  syncOneDriveCloud: { type: 'bool', default: true, uiId: 'syncOneDriveCloud', consumer: 'main' },
 };
 
 /** Controls that intentionally have no persisted key (search boxes, one-shot inputs). */
 const UI_ONLY_CONTROLS = {
   cityQuery: 'search box; result is applied to cityName/latitude/longitude',
-  quickTodoInput: 'one-shot title; submitted through the todo IPC',
-  quickTodoTarget: 'one-shot target select; submitted through the todo IPC',
   weatherPreviewMode: 'developer mode: live weather scene preview, never persisted',
 };
 
@@ -249,6 +241,17 @@ function migrateSettings(parsed, baseDefaults) {
   if (version < 17 && out.widgetWidth === 320) out.widgetWidth = SCHEMA.widgetWidth.default;
   if (!validSectionOrder(out.sectionOrder)) out.sectionOrder = DEFAULT_SECTION_ORDER.slice();
   out.sectionsEnabled = { ...defaultsObj.sectionsEnabled, ...(isPlainObject(src.sectionsEnabled) ? src.sectionsEnabled : {}) };
+  // Retired todo / Microsoft integration: its section, path and credentials are not written back.
+  delete out.sectionsEnabled.todos;
+  delete out.oneDriveLocalPath;
+  delete out.oneDriveCloudPath;
+  delete out.msClientId;
+  delete out.msOAuthEnc;
+  delete out.msOAuthEmail;
+  delete out.syncMsToDo;
+  delete out.syncOneDriveCloud;
+  delete out.showDoneTodos;
+  delete out.maxTodosShown;
   out.azanOffsets = normalizeAzanOffsets(
     isPlainObject(src.azanOffsets) ? src.azanOffsets : {
       sobh: src.offsetSobh || 0,

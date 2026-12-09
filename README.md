@@ -1,8 +1,8 @@
 # PersianGlass
 
-ویجت دسکتاپ شیشه‌ای (Glassmorphic) مینیمال برای ویندوز ۱۱/۱۰ با تقویم شمسی، آب‌وهوا و کیفیت هوا، اوقات شرعی و پالس اذان، شمارنده ساعت کاری، همگام‌سازی تقویم گوگل / جیمیل و Microsoft To Do / OneDrive.
+ویجت دسکتاپ شیشه‌ای (Glassmorphic) مینیمال برای ویندوز ۱۱/۱۰ با تقویم شمسی، آب‌وهوا و کیفیت هوا، اوقات شرعی و پالس اذان، شمارنده ساعت کاری و همگام‌سازی تقویم گوگل / جیمیل.
 
-Minimalist glassmorphic Windows desktop widget built with Electron — featuring Jalali calendar & holidays, live weather scenes & AQI, Azan times with fullscreen pulse alerts, work-hour tracker, Google/Microsoft sync, and automatic GitHub self-updates.
+Minimalist glassmorphic Windows desktop widget built with Electron — featuring Jalali calendar & holidays, live weather scenes & AQI, Azan times with fullscreen pulse alerts, work-hour tracker, Google sync, and automatic GitHub self-updates.
 
 ## ویژگی‌ها (Features)
 
@@ -10,7 +10,8 @@ Minimalist glassmorphic Windows desktop widget built with Electron — featuring
 - **تقویم شمسی و تعطیلات رسمی:** نمایش تاریخ شمسی و میلادی، مناسبت‌ها و تعطیلات (شامل فایل‌های ۱۴۰۵ و ۱۴۰۶) و روزهای باقی‌مانده تا تعطیلی بعدی.
 - **آب‌وهوا و کیفیت هوا (AQI):** دریافت از Open-Meteo و شرکت کنترل کیفیت هوای تهران (`air.tehran.ir`) به همراه صحنه‌های زنده آب‌وهوا و شبانه‌روز.
 - **اوقات شرعی و هشدار اذان / پایان کار:** محاسبه دقیق با روش‌های تهران، جعفری، مکه و MWL، به همراه پالس تمام‌صفحه هنگام اذان و پایان ساعت کاری.
-- **اتصال‌های ابری:** پشتیبانی از Google Calendar (OAuth / ICS)، Gmail (IMAP) و Microsoft To Do / OneDrive (OAuth / پوشه محلی).
+- **اعلان‌ها و یادآورهای سفارشی:** ساخت اعلان با متن مشترک ویجت/ویندوز، رنگ از پالت اعلان‌های خود ویجت، پالس هم‌رنگ اختیاری، تکرار روزانه/هفتگی/ماهانه و افزودن اختیاری به تقویم گوگل؛ به همراه روشن/خاموش‌کردن اعلان‌های داخلی (اذان، پرواز، پایان کار و تقویم).
+- **اتصال‌های ابری:** پشتیبانی از Google Calendar (OAuth / ICS) و Gmail (IMAP).
 - **بروزرسانی خودکار از گیت‌هاب:** بررسی خودکار نسخه جدید در هر بار اجرا (`mohammad-ahw/PersianGlass`)، دانلود، جایگزینی فایل‌ها، خروج و اجرای مجدد به صورت خودکار.
 
 ## اجرا و توسعه (Quick Start)
@@ -52,7 +53,7 @@ npm run announce -- --pulse "متن اعلان"
 
 دو بار کلیک روی آیکن/نوار اذان در ویجت (همان آیکن کنار «چقدر مانده تا اذان») یک پالس شیری‌رنگ با انیمیشن هواپیما را روی همهٔ نمایشگرها و همهٔ سیستم‌های در حال اجرا پخش می‌کند و متن ردیف اذان ویجت، مثل «اذان ظهر»، به «هواپیما آماده‌ی پرواز است!» تغییر می‌کند.
 
-- این آپشن همیشه فعال است؛ نیازی به کلید یا ورودی خاصی نیست. دو بار کلیک روی همان آیکن (آیکن کنار «چقدر مانده تا اذان») پیام پرواز را برای همهٔ سیستم‌های در حال اجرا می‌فرستد و سرور هم اجرا می‌کند.
+- این آپشن به‌صورت پیش‌فرض فعال است و از تنظیمات → **اعلان‌ها** می‌توانید خاموشش کنید. دو بار کلیک روی همان آیکن (آیکن کنار «چقدر مانده تا اذان») پیام پرواز را برای همهٔ سیستم‌های در حال اجرا می‌فرستد و سرور هم اجرا می‌کند.
 - ارسال به همهٔ نسخه‌ها از همان topic اعلان آنی استفاده می‌کند؛ برای تست دستی: `npm run announce -- --flight`.
 - متن و رنگ این حالت در `main.js` (`FLIGHT_TEXT`, `FLIGHT_COLOR`) و انیمیشن هواپیما در `src/azan-pulse.css` است.
 
@@ -62,3 +63,18 @@ npm run announce -- --pulse "متن اعلان"
 1. هنگام استارت ویجت، آخرین نسخه در مخزن `mohammad-ahw/PersianGlass` (ابتدا GitHub Releases و در حالت سورس در صورت نبود Release، نسخه `package.json` شاخه `main`) بررسی می‌شود.
 2. در صورت وجود نسخه جدیدتر، فایل بروزرسانی (`.exe` در نسخه پرتابل یا `.zip` در نسخه سورس) از گیت‌هاب دانلود می‌شود.
 3. ویجت به صورت خودکار بسته شده، فایل‌ها جایگزین می‌شوند و برنامه مجدداً اجرا می‌گردد.
+
+## مرورگر ابری (Browserless)
+
+یک نمونه‌ی حداقلی در `scripts/browserless-check.js` یک صفحه‌ی عمومی را با مرورگر ابری Browserless باز می‌کند تا اتصال CDP بررسی شود.
+
+```bash
+# ۱) توکن را از https://browserless.io/account/ بگیرید
+# ۲) فایل نمونه را کپی کنید و توکن را در .env بگذارید (.env در .gitignore است)
+Copy-Item .env.example .env
+npm run browserless
+npm run browserless -- https://example.com/
+```
+
+- توکن از متغیر محیطی `BROWSERLESS_TOKEN` خوانده می‌شود (از فایل `.env` یا از محیط شل) و هرگز چاپ نمی‌شود.
+- نقطه‌ی اتصال پیش‌فرض `wss://production-sfo.browserless.io` است و با `BROWSERLESS_ENDPOINT` تغییر می‌کند. این اسکریپت جدا از ویجت است و هیچ بخش دیگری از برنامه به Browserless وابسته نمی‌شود.

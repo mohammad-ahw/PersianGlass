@@ -6,7 +6,9 @@
 
 function applyKind(kind) {
   const isFlight = kind === 'flight';
+  const isGoogle = kind === 'google' || kind === 'calendar';
   document.body.classList.toggle('kind-flight', isFlight);
+  document.body.classList.toggle('kind-google', isGoogle);
 }
 
 try {

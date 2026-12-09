@@ -183,13 +183,17 @@ function buildMonthGrid(jy, jm, today, weekendMode = 'thufri') {
   const total = rows * 7;
   const cells = [];
 
+  const toIso = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+
   for (let i = 0; i < leading; i++) {
     const dt = new Date(firstDay.getFullYear(), firstDay.getMonth(), firstDay.getDate() - (leading - i));
     const info = getDateInfo(dt, today, weekendMode);
     cells.push({
       label: toPersianDigits(info.day),
       cls: 'o2',
-      title: `${info.dayName} ${toPersianDigits(info.day)} ${info.monthName}`,
+      title: `${info.dayName} ${toPersianDigits(info.day)} ${info.monthName}${info.isOfficialHoliday ? ` · ${info.holidayTitle}` : ''}`,
+      isoDate: toIso(dt),
+      holidayTitle: info.isOfficialHoliday ? info.holidayTitle : '',
     });
   }
 
@@ -208,6 +212,8 @@ function buildMonthGrid(jy, jm, today, weekendMode = 'thufri') {
       label: toPersianDigits(info.day),
       cls,
       title,
+      isoDate: toIso(dt),
+      holidayTitle: info.isOfficialHoliday ? info.holidayTitle : '',
     });
   }
 
@@ -219,7 +225,9 @@ function buildMonthGrid(jy, jm, today, weekendMode = 'thufri') {
     cells.push({
       label: toPersianDigits(info.day),
       cls: 'o2',
-      title: `${info.dayName} ${toPersianDigits(info.day)} ${info.monthName}`,
+      title: `${info.dayName} ${toPersianDigits(info.day)} ${info.monthName}${info.isOfficialHoliday ? ` · ${info.holidayTitle}` : ''}`,
+      isoDate: toIso(dt),
+      holidayTitle: info.isOfficialHoliday ? info.holidayTitle : '',
     });
   }
 

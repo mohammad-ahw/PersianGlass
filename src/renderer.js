@@ -32,9 +32,37 @@ const AI = {
   workend: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   // Milk-white flight alarm: a plane on the same Azan row.
   flight: '<path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 00-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/>',
+  // Google Calendar reminder on the same Azan row.
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  // User-created notification on the same Azan row.
+  custom: '<path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0"/>',
 };
-const AZC = { sobh: '#9fb8ff', zuhr: '#fff1c2', maghrib: '#ff8a4c', workend: '#6fe3a0', flight: '#f6f9ff' };
-const AZL = { sobh: 'صبح', zuhr: 'ظهر', maghrib: 'مغرب', workend: 'پایان ساعت کاری', flight: 'پرواز' };
+const AZC = { sobh: '#9fb8ff', zuhr: '#fff1c2', maghrib: '#ff8a4c', workend: '#6fe3a0', flight: '#f6f9ff', calendar: '#4285f4', custom: '#9fb8ff' };
+const AZL = { sobh: 'صبح', zuhr: 'ظهر', maghrib: 'مغرب', workend: 'پایان ساعت کاری', flight: 'پرواز', calendar: 'تقویم', custom: 'یادآور' };
+
+const EVENT_ICONS = {
+  birthday: '<path d="M20 12v8a2 2 0 01-2 2H6a2 2 0 01-2-2v-8M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z"/>',
+  interview: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 012-2h4a2 2 0 012 2v2M3 13h18"/>',
+  meeting: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  task: '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.3 2.3 4.7-5"/>',
+  travel: '<path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 00-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/>',
+  occasion: '<path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2z"/>',
+  neutral: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+};
+const TASK_TAG_PRESETS = [
+  { name: 'زرشکی', color: '#b86b77' },
+  { name: 'قرمز', color: '#c97d7d' },
+  { name: 'نارنجی', color: '#d49a6a' },
+  { name: 'کهربایی', color: '#cfa55f' },
+  { name: 'طلایی', color: '#cfb474' },
+  { name: 'زیتونی', color: '#9cb074' },
+  { name: 'سبز', color: '#78b090' },
+  { name: 'فیروزه‌ای', color: '#6faeb8' },
+  { name: 'آبی', color: '#7a9ec9' },
+  { name: 'نیلی', color: '#7c86c4' },
+  { name: 'بنفش', color: '#9e8ec4' },
+  { name: 'صورتی', color: '#c484a6' },
+];
 
 const LEAF1 = '<path d="M6 0C10 3 11 7 6 11C1 7 2 3 6 0z"/>';
 const LEAF2 = '<path d="M6 1l1.3 2.4 2.4-.8-.8 2.6 2.2 1.1-2.4 1 .4 2.6L6 8.8 4.9 9.9l.4-2.6-2.4-1 2.2-1.1-.8-2.6 2.4.8z"/>';
@@ -58,6 +86,9 @@ const S = {
   azanPreviewKey: '',
   workEndPulse: false,
   flightPulse: false,
+  calendarNotice: null,
+  googleEvents: [],
+  googleTasks: { connected: false, scopeMissing: false, lists: [], activeListId: '@default', tasks: [], error: '' },
   curTemp: null,
   todayMin: null,
   todayMax: null,
@@ -83,12 +114,13 @@ const S = {
   cornerRadius: 22,
   scroll: false,
   windowsAccent: null,
+  wallDataUrl: '',
+  wallMetrics: null,
+  glassFrost: 55,
   glassOpacity: 28,
   glassBorderAlpha: 22,
   glassSheen: true,
   adaptiveContrast: true,
-  showDoneTodos: false,
-  maxTodosShown: 4,
   tempBoxStyle: 'glass',
   fxMode: 'full',
   fontMode: 'vazirmatn',
@@ -105,8 +137,8 @@ const S = {
   showHourlyForecast: true,
   showDailyForecast: true,
   showAzanClock: true,
-  sectionOrder: ['header', 'weather', 'azan', 'todos', 'gmail'],
-  sectionsEnabled: { header: true, weather: true, azan: true, todos: false, gmail: false },
+  sectionOrder: ['header', 'weather', 'azan', 'gmail'],
+  sectionsEnabled: { header: true, weather: true, azan: true, gmail: false },
   tempUnit: 'C',
   idleMs: 45000,
   workStart: 420,
@@ -116,7 +148,6 @@ const S = {
   googleEvents: [],
   googleUnreadCount: null,
   googleLatestSubject: '',
-  todos: [],
 };
 
 let fxKey = '';
@@ -279,20 +310,44 @@ const bump = () => {
   clearTimeout(idleT);
   if (!S.idleMs || S.idleMs <= 0) return;
   idleT = setTimeout(() => {
-    // Collapse every open panel first and resize once: animating them one by one fought over the
-    // card height (and each new animation cancelled the previous one).
+    // Task details (sub-tasks + descriptions) always collapse on idle, even when active.
     let collapsed = false;
-    for (const [b, p] of [['b1', 'p1'], ['b2', 'p2']]) {
-      const panelEl = $(p);
-      if (panelEl.classList.contains('o')) {
-        cancelPanelAnim(panelEl);
-        panelEl.classList.remove('o');
-        panelEl.style.height = '';
-        panelEl.style.overflow = '';
-        collapsed = true;
+    if (expandedTaskId) {
+      // Commit any note still being typed before the field is removed from the DOM.
+      const ae = document.activeElement;
+      if (ae && ae.classList && ae.classList.contains('task-det-in')) {
+        try { ae.blur(); } catch {}
       }
-      $(b).setAttribute('aria-expanded', 'false');
+      expandedTaskId = '';
+      renderTasksDrawer();
+      collapsed = true;
     }
+    // Close transient popups/menus
+    const pop = $('tasksJalaliPop');
+    if (pop && !pop.hidden) { pop.hidden = true; remindTargetTask = null; collapsed = true; }
+    const tagMenu = $('tasksTagMenu');
+    if (tagMenu && !tagMenu.hidden) { tagMenu.hidden = true; collapsed = true; }
+
+    // Calendar, weather and the tasks drawer collapse on idle ONLY when the widget is not active
+    // (i.e. not focused/clicked). When active, the open section stays open.
+    const widgetActive = (typeof document !== 'undefined' && typeof document.hasFocus === 'function')
+      ? document.hasFocus()
+      : false;
+    if (!widgetActive) {
+      for (const [b, p] of [['b1', 'p1'], ['b2', 'p2'], ['', 'pTasks']]) {
+        const panelEl = $(p);
+        if (panelEl && panelEl.classList.contains('o')) {
+          cancelPanelAnim(panelEl);
+          panelEl.classList.remove('o');
+          panelEl.style.height = '';
+          panelEl.style.overflow = '';
+          if (p === 'pTasks') resetTasksTransientUi();
+          collapsed = true;
+        }
+        if (b && $(b)) $(b).setAttribute('aria-expanded', 'false');
+      }
+    }
+
     if (collapsed) sendResizeNow();
     if (calMonthOffset !== 0) {
       calMonthOffset = 0;
@@ -330,6 +385,30 @@ $('cm').onclick = e => {
 
 const appearanceApi = window.WidgetAppearance || null;
 
+// The wallpaper slice that sits behind the card. main.js sends it once per wallpaper change and
+// the card's position in the display on every re-anchor, so the frost always shows the real
+// desktop under the widget instead of a flat Windows material.
+let cachedWallDataUrl = '';
+let wallLayerKey = '';
+function applyWallpaperLayer() {
+  const host = $('wallHost');
+  if (!host) return;
+  if (S.wallDataUrl) cachedWallDataUrl = S.wallDataUrl;
+  const m = S.wallMetrics;
+  const mKey = m
+    ? [m.offsetX, m.offsetY, m.scaledW, m.scaledH, m.cropX, m.cropY].map(v => Math.round(Number(v) || 0)).join(',')
+    : '';
+  const key = `${cachedWallDataUrl.length}|${mKey}`;
+  if (key === wallLayerKey) return;
+  wallLayerKey = key;
+  host.style.setProperty('--wall-img', cachedWallDataUrl ? `url("${cachedWallDataUrl}")` : 'none');
+  if (m) {
+    host.style.setProperty('--wall-size', `${Math.round(m.scaledW)}px ${Math.round(m.scaledH)}px`);
+    host.style.setProperty('--wall-x', `${Math.round(-(m.cropX + m.offsetX))}px`);
+    host.style.setProperty('--wall-y', `${Math.round(-(m.cropY + m.offsetY))}px`);
+  }
+}
+
 function applyThemeVars() {
   const root = document.documentElement;
   const wEl = $('w');
@@ -362,6 +441,9 @@ function applyThemeVars() {
   // accent so both read as one material.
   if (S.windowsAccent?.accentRgb) root.style.setProperty('--accent-rgb', S.windowsAccent.accentRgb);
   if (S.windowsAccent?.softHex) root.style.setProperty('--accent-soft', S.windowsAccent.softHex);
+  // Task handle, add button and other small controls use the real Windows accent.
+  if (S.windowsAccent?.winHex) root.style.setProperty('--accent-win', S.windowsAccent.winHex);
+  if (S.windowsAccent?.winRgb) root.style.setProperty('--accent-win-rgb', S.windowsAccent.winRgb);
 
   const sa = S.shadowMode === 'strong' ? 0.36 : S.shadowMode === 'none' ? 0 : 0.20;
   if (!appearanceApi) root.style.setProperty('--shadow-alpha', sa.toFixed(2));
@@ -380,6 +462,8 @@ function applyThemeVars() {
   wEl.classList.toggle('layout-wide', S.layoutMode === 'wide');
   wEl.classList.toggle('layout-strip', S.layoutMode === 'strip');
 
+  applyWallpaperLayer();
+
   const effectiveFx = S.fxMode || (S.enableAnimations ? 'full' : 'tint');
   document.body.classList.toggle('fx-subtle', effectiveFx === 'subtle');
   $('gearBtn').classList.toggle('disabled', !S.showGearIcon);
@@ -392,17 +476,18 @@ function updateAnimationPausedState() {
   document.body.classList.toggle('paused', shouldPause);
 }
 
-function applySectionLayout(hasTodos, hasGmail) {
+function applySectionLayout(hasGmail) {
   const order = Array.isArray(S.sectionOrder) && S.sectionOrder.length
     ? S.sectionOrder
-    : ['header', 'weather', 'azan', 'todos', 'gmail'];
+    : ['header', 'weather', 'azan', 'gmail'];
   const root = $('sectionsRoot');
   const en = S.sectionsEnabled || {};
   const vis = {
     header: en.header !== false,
     weather: en.weather !== false,
-    azan: en.azan !== false,
-    todos: en.todos === true && (hasTodos || S.showDoneTodos),
+    // The Azan row is also the widget's notification line. If the user hides the Azan section,
+    // keep it available only while a custom/calendar/flight/work-end notice is actually showing.
+    azan: en.azan !== false || Boolean(S.customNotice || S.calendarNotice || S.flightPulse || S.workEndPulse),
     gmail: en.gmail === true && hasGmail,
   };
   // Re-appending the sections on every 2-second clock render restarts their CSS animations
@@ -1020,19 +1105,28 @@ function render() {
   }
 
   // Azan (upward-rounded seconds via LOGIC.remainMin + real tomorrowSobh + hidden clock during active Azan)
-  if (S.sectionsEnabled?.azan !== false && Array.isArray(S.azTimes) && S.azTimes.length) {
+  const azanAllowed = S.sectionsEnabled?.azan !== false;
+  // Even with the Azan section hidden, its row is used as the notification surface for custom
+  // reminders, calendar notices and the flight/work-end alarms.
+  const noticeSurface = azanAllowed || Boolean(S.customNotice || S.calendarNotice || S.flightPulse || S.workEndPulse);
+  if (noticeSurface && Array.isArray(S.azTimes) && S.azTimes.length) {
     const az = L.azanState(m, S.azTimes);
+    const azActive = azanAllowed && az.active;
     // Developer mode: the settings page can play the same Azan look on demand for 5 minutes.
     // The tested prayer's key comes from main, so label/colour/icon are not the next real one.
-    const previewOn = Boolean(S.azanPreview);
+    const previewOn = azanAllowed && Boolean(S.azanPreview);
     // A real active Azan always wins over a developer preview or the green work-end glow.
-    const previewKey = previewOn && !az.active && S.azanPreviewKey && AZC[S.azanPreviewKey] ? S.azanPreviewKey : '';
-    const workEndOn = Boolean(S.workEndPulse) && !az.active;
+    const previewKey = previewOn && !azActive && S.azanPreviewKey && AZC[S.azanPreviewKey] ? S.azanPreviewKey : '';
+    const workEndOn = Boolean(S.workEndPulse) && !azActive;
     // The milk-white flight alarm wins over a leftover preview; main clears the others on every
     // trigger, this is the last line of defence.
-    const flightOn = Boolean(S.flightPulse) && !az.active;
-    const overrideKey = flightOn ? 'flight' : workEndOn ? 'workend' : previewKey;
-    const azOn = az.active || previewOn || workEndOn || flightOn;
+    const flightOn = Boolean(S.flightPulse) && !azActive;
+    // Google Calendar reminder: the same row, painted with the blended Google-palette gradient.
+    const calendarOn = Boolean(S.calendarNotice) && !azActive && !flightOn && !S.customNotice;
+    // User-created reminder: takes precedence over a calendar notice, but never over a real Azan.
+    const customOn = Boolean(S.customNotice) && !azActive && !flightOn;
+    const overrideKey = flightOn ? 'flight' : customOn ? 'custom' : calendarOn ? 'calendar' : workEndOn ? 'workend' : previewKey;
+    const azOn = azActive || previewOn || workEndOn || flightOn || calendarOn || customOn;
     const azKey = overrideKey || az.key;
     const azLabel = overrideKey
       ? ((S.azTimes.find(a => a[0] === overrideKey) || [])[1] || AZL[overrideKey] || az.label)
@@ -1045,10 +1139,14 @@ function render() {
     const isNear = !azOn && rem <= L.AZAN_SEQ.preMin;
 
     // Settings colours per prayer; the pulse overlay reads the same value from main.
-    const azColor = (S.azanColors && S.azanColors[azKey]) || AZC[azKey] || '#fff1c2';
+    const azColor = azKey === 'custom'
+      ? ((S.customNotice && S.customNotice.color) || AZC.custom)
+      : ((S.azanColors && S.azanColors[azKey]) || AZC[azKey] || '#fff1c2');
     document.documentElement.style.setProperty('--az', azColor);
     $('az').classList.toggle('on', azOn);
     $('az').classList.toggle('near', isNear);
+    $('az').classList.toggle('cal', calendarOn);
+    $('az').classList.toggle('custom', customOn);
     $('azl').classList.toggle('on', azOn);
     $('ai').innerHTML = `<svg viewBox="0 0 24 24">${AI[azKey] || AI.zuhr}</svg>`;
     $('azt').textContent = (!azOn && S.showAzanClock) ? hm(targetMin % 1440) : '';
@@ -1057,6 +1155,12 @@ function render() {
         // Same row, same look as "اذان …", just the flight line.
         $('az1').textContent = 'هواپیما آماده‌ی پرواز است!';
         $('az2').textContent = 'اعلام آماده‌ی پرواز';
+      } else if (azKey === 'calendar') {
+        $('az1').textContent = S.calendarNotice.title || '';
+        $('az2').textContent = S.calendarNotice.detail || '';
+      } else if (azKey === 'custom') {
+        $('az1').textContent = S.customNotice.title || '';
+        $('az2').textContent = S.customNotice.detail || '';
       } else {
         const isWorkEnd = azKey === 'workend';
         $('az1').textContent = isWorkEnd ? azLabel : `اذان ${azLabel}`;
@@ -1066,12 +1170,12 @@ function render() {
       $('az1').textContent = L.fmtRemain(rem);
       $('az2').textContent = `تا اذان ${azLabel}`;
     }
-    $('az').title = !azOn ? 'دو بار کلیک: اعلان پرواز' : '';
+    $('az').title = !azOn && S.flightNotifyEnabled !== false ? 'دو بار کلیک: اعلان پرواز' : '';
   } else {
     $('azl').classList.remove('on');
   }
 
-  // Calendar (incremental DOM with safe textContent)
+  // Calendar header indicator + expanded calendar grid & today's events
   if (changed('calendar', [S.monthTitle, S.monthGregorianSpan, S.calendarYearMissingNotice, S.calendarCells, S.nextHolidayTitle, S.nextHolidayDays, S.googleEvents])) {
     $('cm').textContent = S.monthTitle;
     $('cg').textContent = S.monthGregorianSpan;
@@ -1079,7 +1183,34 @@ function render() {
     missEl.textContent = S.calendarYearMissingNotice || '';
     missEl.classList.toggle('show', Boolean(S.calendarYearMissingNotice));
 
+    const ge = S.googleEvents || [];
+    const calInd = $('calInd');
+    if (calInd) {
+      const activeTimed = ge.find(ev => !ev.allDay && !ev.dimmed && !ev.isTomorrowAllDay);
+      const todayAllDay = ge.find(ev => ev.allDay && !ev.isTomorrowAllDay);
+      const tomorrowAllDay = ge.find(ev => ev.isTomorrowAllDay);
+      const passedTimed = ge.find(ev => !ev.allDay && ev.dimmed && !ev.isTomorrowAllDay);
+      const pick = activeTimed || todayAllDay || tomorrowAllDay || passedTimed;
+      if (pick) {
+        const isMuted = Boolean(pick.dimmed || pick.isTomorrowAllDay);
+        const cat = isMuted && pick.isTomorrowAllDay ? 'neutral' : (pick.category || 'meeting');
+        calInd.hidden = false;
+        calInd.classList.toggle('muted', isMuted);
+        calInd.style.setProperty('--ev-c', isMuted ? '#9aa6bd' : (pick.color || '#8ab4ff'));
+        calInd.innerHTML = `<svg viewBox="0 0 24 24">${EVENT_ICONS[cat] || EVENT_ICONS.neutral}</svg>`;
+        calInd.title = pick.isTomorrowAllDay
+          ? `فردا: ${pick.title}`
+          : `${pick.time ? 'امروز ساعت ' + fa(pick.time) + ': ' : 'امروز: '}${pick.title}`;
+      } else {
+        calInd.hidden = true;
+        calInd.innerHTML = '';
+        calInd.title = '';
+      }
+    }
+
     const gEl = $('g');
+    const tipEl = $('calTip');
+    if (tipEl) tipEl.hidden = true;
     gEl.textContent = '';
     for (const lbl of WEEKDAY_HEADERS) {
       const b = document.createElement('b');
@@ -1091,52 +1222,80 @@ function render() {
       if (cell.cls) sp.className = cell.cls;
       if (cell.title) sp.title = cell.title;
       sp.textContent = cell.label;
+      const cellEvents = Array.isArray(cell.events) ? cell.events : [];
+      if (cell.holidayTitle || cellEvents.length) {
+        sp.classList.add('has-ev');
+        const dot = document.createElement('i');
+        dot.className = 'cell-dot';
+        const dotColor = cellEvents[0]?.color || '#8ab4ff';
+        dot.style.setProperty('--ev-c', dotColor);
+        sp.appendChild(dot);
+
+        sp.addEventListener('mouseenter', () => {
+          if (!tipEl) return;
+          tipEl.textContent = '';
+          const head = document.createElement('div');
+          head.className = 'cal-tip-head';
+          head.textContent = cell.title || cell.label;
+          tipEl.appendChild(head);
+          if (cell.holidayTitle) {
+            const row = document.createElement('div');
+            row.className = 'cal-tip-item';
+            const d = document.createElement('span');
+            d.className = 'cal-tip-dot';
+            d.style.setProperty('--ev-c', '#8ab4ff');
+            const t = document.createElement('span');
+            t.textContent = cell.holidayTitle;
+            row.append(d, t);
+            tipEl.appendChild(row);
+          }
+          for (const ev of cellEvents.slice(0, 4)) {
+            const row = document.createElement('div');
+            row.className = 'cal-tip-item';
+            const d = document.createElement('span');
+            d.className = 'cal-tip-dot';
+            d.style.setProperty('--ev-c', ev.color || '#8ab4ff');
+            const t = document.createElement('span');
+            t.textContent = `${ev.time ? fa(ev.time) + ' · ' : ''}${ev.title}`;
+            row.append(d, t);
+            tipEl.appendChild(row);
+          }
+          tipEl.hidden = false;
+        });
+        sp.addEventListener('mouseleave', () => {
+          if (tipEl) tipEl.hidden = true;
+        });
+      }
       gEl.appendChild(sp);
     }
 
     $('nht').textContent = S.nextHolidayTitle || '—';
     $('nh').textContent = S.nextHolidayDays ? `· ${fa(S.nextHolidayDays)} روز دیگر` : '';
 
-    const ge = S.googleEvents || [];
     const geEl = $('gevents');
     geEl.textContent = '';
     if (ge.length) {
-      const head = document.createElement('b');
-      head.textContent = 'تقویم گوگل امروز:';
-      geEl.appendChild(head);
-      for (const ev of ge.slice(0, 3)) {
-        geEl.appendChild(document.createElement('br'));
-        const rowSp = document.createElement('span');
-        rowSp.textContent = `${ev.time ? fa(ev.time) + ' · ' : ''}${ev.title}`;
-        geEl.appendChild(rowSp);
+      const list = document.createElement('div');
+      list.className = 'ge-list';
+      for (const ev of ge.slice(0, 5)) {
+        const row = document.createElement('div');
+        row.className = 'ge-row' + (ev.dimmed ? ' dimmed' : '');
+        const ico = document.createElement('span');
+        ico.className = 'ge-ico';
+        ico.style.setProperty('--ev-c', ev.color || '#8ab4ff');
+        ico.innerHTML = `<svg viewBox="0 0 24 24">${EVENT_ICONS[ev.category] || EVENT_ICONS.neutral}</svg>`;
+        const txt = document.createElement('span');
+        txt.className = 'ge-txt';
+        txt.textContent = ev.isTomorrowAllDay
+          ? `فردا: ${ev.title}`
+          : `${ev.time ? fa(ev.time) + ' · ' : ''}${ev.title}`;
+        row.append(ico, txt);
+        list.appendChild(row);
       }
+      geEl.appendChild(list);
       geEl.classList.add('show');
     } else {
       geEl.classList.remove('show');
-    }
-  }
-
-  // To-Do list (safe textContent + send only item.id on toggle)
-  const rawTodos = Array.isArray(S.todos) ? S.todos : [];
-  const visibleTodos = (S.showDoneTodos ? rawTodos : rawTodos.filter(t => !t.done)).slice(0, S.maxTodosShown || 4);
-  if (changed('todos', [visibleTodos, rawTodos.length])) {
-    const openCount = rawTodos.filter(t => !t.done).length;
-    $('todoCount').textContent = rawTodos.length ? `${fa(openCount)} مانده` : '';
-    const todoWrap = $('todoList');
-    todoWrap.textContent = '';
-    for (const item of visibleTodos) {
-      const row = document.createElement('div');
-      row.className = 'todo-item' + (item.done ? ' done' : '');
-      row.title = item.source === 'ms-todo' ? 'Microsoft To Do' : item.source === 'onedrive-cloud' ? 'OneDrive Cloud' : 'OneDrive Local';
-      const box = document.createElement('span');
-      box.className = 'todo-box';
-      box.textContent = item.done ? '✓' : '';
-      const txt = document.createElement('span');
-      txt.className = 'todo-title';
-      txt.textContent = item.title;
-      row.append(box, txt);
-      row.onclick = () => window.widgetApi?.toggleTodo(item.id);
-      todoWrap.appendChild(row);
     }
   }
 
@@ -1156,14 +1315,26 @@ function render() {
     }
   }
 
-  applySectionLayout(visibleTodos.length > 0, hasGmail);
+  applySectionLayout(hasGmail);
+  if (changed('tasks', [S.googleTasks]) && !tasksHasPendingOps()) {
+    if (isTaskDetailInputFocused()) tasksRenderPending = true;
+    else { tasksRenderPending = false; renderTasksDrawer(); }
+  }
 }
 
 if (window.widgetApi) {
   window.widgetApi.onState(payload => {
+    const prevTasks = S.googleTasks;
     Object.assign(S, payload);
+    if (tasksHasPendingOps() && prevTasks) {
+      S.googleTasks = prevTasks;
+    }
     render();
     scheduleResize();
+  });
+  window.widgetApi.onWallPos?.(metrics => {
+    S.wallMetrics = metrics;
+    applyWallpaperLayer();
   });
   window.widgetApi.onPaused(paused => {
     hostPaused = Boolean(paused);
@@ -1188,10 +1359,23 @@ document.addEventListener('visibilitychange', () => {
 
   wEl.addEventListener('mouseenter', () => setIgnore(false));
 
-  // Flight alarm: double-click the Azan countdown icon/row.
-  $('az').addEventListener('dblclick', e => {
+  // Flight alarm on the Azan countdown icon/row:
+  // - Single click: if no 2nd click arrives within 1000 ms, plays the widget look + fullscreen pulse.
+  // - Double click (within 1000 ms): plays the widget look + in-app frosted flight overlay.
+  let flightClickT = null;
+  $('az').addEventListener('click', e => {
     e.stopPropagation();
-    window.widgetApi?.flight();
+    if (S.flightNotifyEnabled === false) return;
+    if (flightClickT) {
+      clearTimeout(flightClickT);
+      flightClickT = null;
+      window.widgetApi?.flight('full');
+      return;
+    }
+    flightClickT = setTimeout(() => {
+      flightClickT = null;
+      window.widgetApi?.flight('pulse');
+    }, 1000);
   });
   document.addEventListener('pointermove', e => {
     const r = wEl.getBoundingClientRect();
@@ -1217,7 +1401,7 @@ document.addEventListener('visibilitychange', () => {
   }, 2000);
 
   wEl.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || e.target.closest('#gearBtn, .cal-btn, .todo-item')) return;
+    if (e.button !== 0 || e.target.closest('#gearBtn, .cal-btn, .todo-item, .tasks-panel, input, select, button, label')) return;
     down = true;
     sx = e.screenX;
     sy = e.screenY;
@@ -1244,6 +1428,863 @@ document.addEventListener('visibilitychange', () => {
   });
 
   new ResizeObserver(() => scheduleResize()).observe(wEl);
+})();
+
+// ===== Bottom-line Double-Click Google Tasks Drawer =====
+let selectedTaskTag = null;
+let remindTargetTask = null;
+let expandedTaskId = '';
+let justDoneTaskId = '';
+let enteringTaskId = '';
+
+function resetTasksTransientUi() {
+  expandedTaskId = '';
+  const pop = $('tasksJalaliPop');
+  if (pop) pop.hidden = true;
+  const tagMenu = $('tasksTagMenu');
+  if (tagMenu) tagMenu.hidden = true;
+  remindTargetTask = null;
+  renderTasksDrawer();
+}
+let tasksSyncDebounceTimer = null;
+let tasksFlushInFlight = false;
+const pendingTaskOps = new Map(); // key -> { kind: 'create'|'update'|'delete'|'clearDone'|'createList'|'deleteList'|'remind', ... }
+let tasksRenderPending = false;
+const TASKS_SYNC_DEBOUNCE_MS = 10000;
+
+function tasksHasPendingOps() {
+  return Boolean(tasksSyncDebounceTimer || tasksFlushInFlight || pendingTaskOps.size > 0);
+}
+
+function isTaskDetailInputFocused() {
+  const ae = typeof document !== 'undefined' ? document.activeElement : null;
+  return Boolean(ae && ae.classList && ae.classList.contains('task-det-in'));
+}
+
+function scheduleTasksSync(delayMs = TASKS_SYNC_DEBOUNCE_MS) {
+  clearTimeout(tasksSyncDebounceTimer);
+  tasksSyncDebounceTimer = setTimeout(() => {
+    tasksSyncDebounceTimer = null;
+    flushTasksQueue();
+  }, delayMs);
+}
+
+async function flushTasksQueue() {
+  if (tasksFlushInFlight || pendingTaskOps.size === 0) return;
+  tasksFlushInFlight = true;
+  const ops = Array.from(pendingTaskOps.entries());
+  pendingTaskOps.clear();
+  const listId = S.googleTasks?.activeListId || '@default';
+  const idMap = new Map();
+  const resolveId = id => {
+    const key = String(id || '');
+    return idMap.get(key) || key;
+  };
+  // A locally-created task gets a temporary id. Once Google returns the real id,
+  // rename it everywhere so notes/subtasks keep working without waiting for a sync.
+  const adoptRealId = (localId, realId) => {
+    const from = String(localId || '');
+    const to = String(realId || '');
+    if (!from || !to || from === to) return;
+    idMap.set(from, to);
+    const arr = S.googleTasks?.tasks;
+    if (Array.isArray(arr)) {
+      for (const x of arr) {
+        if (String(x.id) === from) x.id = to;
+        if (String(x.parent) === from) x.parent = to;
+      }
+    }
+    if (String(expandedTaskId) === from) expandedTaskId = to;
+    if (String(enteringTaskId) === from) enteringTaskId = to;
+    if (String(justDoneTaskId) === from) justDoneTaskId = to;
+    for (const [key, p] of Array.from(pendingTaskOps.entries())) {
+      if (p.kind === 'create' && p.payload && String(p.payload.parent || '') === from) p.payload.parent = to;
+      if ((p.kind === 'update' || p.kind === 'delete') && String(p.taskId || '') === from) p.taskId = to;
+      if (p.kind === 'remind' && p.payload && String(p.payload.taskId || '') === from) p.payload.taskId = to;
+      if (String(key) === from && p.kind !== 'create') {
+        pendingTaskOps.delete(key);
+        pendingTaskOps.set(to, p);
+      }
+    }
+  };
+  let syncedState = null;
+  try {
+    for (const [localKey, op] of ops) {
+      if (op.kind === 'create') {
+        const rawParent = String(op.payload?.parent || '');
+        if (rawParent.startsWith('tmp-') && !idMap.has(rawParent)) continue;
+        const created = await window.widgetApi?.createTask({
+          ...op.payload,
+          parent: rawParent ? resolveId(rawParent) : rawParent,
+          skipSync: true,
+        });
+        if (String(localKey).startsWith('tmp-') && created?.task?.id) {
+          adoptRealId(localKey, created.task.id);
+        }
+      } else if (op.kind === 'update') {
+        const taskId = resolveId(op.taskId);
+        if (String(taskId).startsWith('tmp-')) continue;
+        await window.widgetApi?.updateTask({ listId: op.listId, taskId, patch: op.patch, skipSync: true });
+      } else if (op.kind === 'delete') {
+        const taskId = resolveId(op.taskId);
+        if (String(taskId).startsWith('tmp-')) continue;
+        await window.widgetApi?.deleteTask({ listId: op.listId, taskId, skipSync: true, cascade: op.cascade !== false });
+      } else if (op.kind === 'clearDone') {
+        await window.widgetApi?.clearCompletedTasks(op.listId);
+      } else if (op.kind === 'createList') {
+        await window.widgetApi?.createTaskList(op.title);
+      } else if (op.kind === 'deleteList') {
+        await window.widgetApi?.deleteTaskList(op.listId);
+      } else if (op.kind === 'remind') {
+        const payload = { ...(op.payload || {}) };
+        if (payload.taskId) payload.taskId = resolveId(payload.taskId);
+        if (String(payload.taskId || '').startsWith('tmp-')) payload.taskId = '';
+        await window.widgetApi?.remindTask(payload);
+      }
+    }
+    syncedState = await window.widgetApi?.syncTasks(S.googleTasks?.activeListId || listId);
+  } catch {}
+  tasksFlushInFlight = false;
+  if (pendingTaskOps.size > 0) {
+    scheduleTasksSync(600);
+  } else {
+    // Adopt the server snapshot so temporary ids become real ids and deleted
+    // tasks (including subtasks) cannot come back on a later sync.
+    if (syncedState && Array.isArray(syncedState.tasks)) S.googleTasks = syncedState;
+    // Never re-render under a focused note/subtask field: the user is typing and
+    // the local state already contains their input. Render on focusout instead.
+    if (isTaskDetailInputFocused()) {
+      tasksRenderPending = true;
+    } else {
+      tasksRenderPending = false;
+      renderTasksDrawer();
+    }
+  }
+}
+
+function formatLocalDateTimeValue(dateObj) {
+  const pad2 = n => String(n).padStart(2, '0');
+  return `${dateObj.getFullYear()}-${pad2(dateObj.getMonth() + 1)}-${pad2(dateObj.getDate())}T${pad2(dateObj.getHours())}:${pad2(dateObj.getMinutes())}`;
+}
+
+function renderTasksDrawer() {
+  const st = S.googleTasks || {};
+  const hitEl = $('tasksBottomHit');
+  const drawerEl = $('pTasks');
+  if (hitEl) hitEl.hidden = !st.connected;
+  if (!st.connected) {
+    if (drawerEl && drawerEl.classList.contains('o')) {
+      cancelPanelAnim(drawerEl);
+      drawerEl.classList.remove('o');
+      drawerEl.style.height = '';
+      drawerEl.style.overflow = '';
+    }
+    return;
+  }
+
+  const tasks = Array.isArray(st.tasks) ? st.tasks : [];
+
+  const noticeEl = $('tasksNotice');
+  if (noticeEl) {
+    noticeEl.textContent = '';
+    if (!st.connected) {
+      noticeEl.hidden = false;
+      const msg = document.createElement('span');
+      msg.textContent = 'حساب گوگل متصل نیست.';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tasks-chip primary';
+      btn.textContent = 'اتصال در تنظیمات';
+      btn.addEventListener('click', () => window.widgetApi?.openSettings());
+      noticeEl.append(msg, btn);
+    } else if (st.scopeMissing) {
+      noticeEl.hidden = false;
+      const msg = document.createElement('span');
+      msg.textContent = 'نیاز به مجوز Google Tasks';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tasks-chip primary';
+      btn.textContent = 'اتصال مجدد';
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try { await window.widgetApi?.reconnectGoogle(); } catch {}
+        btn.disabled = false;
+      });
+      noticeEl.append(msg, btn);
+    } else if (st.error) {
+      noticeEl.hidden = false;
+      noticeEl.textContent = st.error;
+    } else {
+      noticeEl.hidden = true;
+    }
+  }
+
+  const itemsEl = $('tasksItems');
+  if (!itemsEl) return;
+  itemsEl.textContent = '';
+  if (!st.connected || st.scopeMissing) return;
+
+  if (!tasks.length) {
+    const empty = document.createElement('div');
+    empty.className = 'task-empty';
+    empty.textContent = 'هنوز تسکی ثبت نشده است.';
+    itemsEl.appendChild(empty);
+    return;
+  }
+
+  // Group subtasks under their parent; only render subtasks inside the single expanded parent
+  const byParent = new Map();
+  const topLevel = [];
+  for (const t of tasks) {
+    if (t.parent) {
+      if (!byParent.has(t.parent)) byParent.set(t.parent, []);
+      byParent.get(t.parent).push(t);
+    } else {
+      topLevel.push(t);
+    }
+  }
+  const ordered = topLevel;
+
+  for (const t of ordered) {
+    const row = document.createElement('div');
+    row.className = 'task-row'
+      + (t.parent ? ' is-subtask' : '')
+      + (t.completed ? ' done' : '')
+      + (justDoneTaskId === t.id ? ' just-done' : '')
+      + (enteringTaskId === t.id ? ' entering' : '');
+
+    const chk = document.createElement('button');
+    chk.type = 'button';
+    chk.className = 'task-chk' + (t.tag?.color ? ' has-tag' : '');
+    if (t.tag?.color) chk.style.setProperty('--tc', t.tag.color);
+    chk.textContent = t.completed ? '✓' : '';
+    chk.title = t.completed ? 'بازگردانی به فعال' : 'تیک زدن (کلیک راست: تغییر رنگ)';
+    chk.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      bump();
+      const curIdx = t.tag?.color ? TASK_TAG_PRESETS.findIndex(p => p.color === t.tag.color) : -1;
+      const nextTag = curIdx === TASK_TAG_PRESETS.length - 1 ? null : TASK_TAG_PRESETS[curIdx + 1];
+      t.tag = nextTag;
+      renderTasksDrawer();
+      if (String(t.id).startsWith('tmp-')) {
+        const pend = pendingTaskOps.get(t.id);
+        if (pend && pend.kind === 'create') pend.payload.tag = nextTag;
+      } else {
+        const prev = pendingTaskOps.get(t.id);
+        const prevPatch = prev?.kind === 'update' ? prev.patch : {};
+        pendingTaskOps.set(t.id, {
+          kind: 'update',
+          listId: st.activeListId || '@default',
+          taskId: t.id,
+          patch: { ...prevPatch, tag: nextTag },
+        });
+      }
+      scheduleTasksSync(TASKS_SYNC_DEBOUNCE_MS);
+    });
+    chk.addEventListener('click', e => {
+      e.stopPropagation();
+      bump();
+      t.completed = !t.completed;
+      t.status = t.completed ? 'completed' : 'needsAction';
+      justDoneTaskId = t.completed ? t.id : '';
+      st.tasks.sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1));
+      renderTasksDrawer();
+      if (justDoneTaskId) setTimeout(() => { justDoneTaskId = ''; }, 500);
+      if (String(t.id).startsWith('tmp-')) {
+        const pend = pendingTaskOps.get(t.id);
+        if (pend && pend.kind === 'create') pend.payload.completed = t.completed;
+      } else {
+        pendingTaskOps.set(t.id, {
+          kind: 'update',
+          listId: st.activeListId || '@default',
+          taskId: t.id,
+          patch: { completed: t.completed },
+        });
+      }
+      scheduleTasksSync(TASKS_SYNC_DEBOUNCE_MS);
+    });
+
+    const body = document.createElement('div');
+    body.className = 'task-body';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'task-title';
+    titleEl.textContent = t.title;
+    titleEl.title = t.notes ? `${t.title}\n${t.notes}` : t.title;
+    body.appendChild(titleEl);
+
+    const subs = !t.parent ? byParent.get(t.id) : null;
+    const isExpanded = !t.parent && expandedTaskId === t.id;
+    if (!t.parent) {
+      const expBtn = document.createElement('button');
+      expBtn.type = 'button';
+      expBtn.className = 'task-exp-btn'
+        + ((subs && subs.length) || t.notes ? ' has-sub' : '')
+        + (isExpanded ? ' open' : '');
+      expBtn.title = isExpanded ? 'بستن جزئیات و زیروظیفه‌ها' : 'جزئیات و زیروظیفه‌ها';
+      expBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>';
+      const toggleExpand = (e) => {
+        if (e) e.stopPropagation();
+        bump();
+        expandedTaskId = expandedTaskId === t.id ? '' : t.id;
+        renderTasksDrawer();
+        scheduleResize();
+      };
+      expBtn.addEventListener('click', toggleExpand);
+      titleEl.style.cursor = 'pointer';
+      titleEl.addEventListener('click', toggleExpand);
+      body.appendChild(expBtn);
+    }
+
+    if (t.reminderAt) {
+      const remDt = new Date(Date.parse(t.reminderAt));
+      if (!Number.isNaN(remDt.getTime())) {
+        const duePill = document.createElement('span');
+        duePill.className = 'task-due-pill';
+        duePill.textContent = `⏰ ${fa(String(remDt.getHours()).padStart(2, '0'))}:${fa(String(remDt.getMinutes()).padStart(2, '0'))}`;
+        body.appendChild(duePill);
+      }
+    } else if (t.due) {
+      const duePill = document.createElement('span');
+      duePill.className = 'task-due-pill';
+      duePill.textContent = fa(t.due.slice(5));
+      body.appendChild(duePill);
+    }
+
+    const acts = document.createElement('div');
+    acts.className = 'task-actions';
+
+    const remBtn = document.createElement('button');
+    remBtn.type = 'button';
+    remBtn.className = 'task-act';
+    remBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8.5" r="5.2"/><path d="M8 5.8v2.9l1.8 1.2M5.2 2.2L3.5 3.6M10.8 2.2l1.7 1.4"/></svg>';
+    remBtn.title = 'یادآور و ددلاین';
+    remBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      bump();
+      openRemindPopover(t);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'task-act del';
+    delBtn.textContent = '✕';
+    delBtn.title = 'حذف تسک';
+    delBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      bump();
+      // Collect this task and all of its (nested) subtasks so they are removed together
+      const toDelete = [t.id];
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const x of (st.tasks || [])) {
+          if (x.parent && toDelete.includes(String(x.parent)) && !toDelete.includes(String(x.id))) {
+            toDelete.push(String(x.id));
+            changed = true;
+          }
+        }
+      }
+      row.classList.add('removing');
+      // Animate this task's subtasks out together with it (only when it is the expanded one)
+      if (expandedTaskId === t.id) {
+        itemsEl?.querySelectorAll('.task-row.is-subtask').forEach(r => r.classList.add('removing'));
+      }
+      setTimeout(() => {
+        st.tasks = (st.tasks || []).filter(x => !toDelete.includes(String(x.id)));
+        if (expandedTaskId === t.id) expandedTaskId = '';
+        renderTasksDrawer();
+        scheduleResize();
+      }, 220);
+      for (const id of toDelete) {
+        const key = String(id);
+        const pending = pendingTaskOps.get(key);
+        if (pending && pending.kind === 'create') pendingTaskOps.delete(key);
+        // Keep a delete op even for temporary ids: if the create is already in
+        // flight, its real id is mapped back and this delete runs next flush.
+        pendingTaskOps.set(key, {
+          kind: 'delete',
+          listId: st.activeListId || '@default',
+          taskId: key,
+          cascade: key === String(t.id),
+        });
+      }
+      scheduleTasksSync(TASKS_SYNC_DEBOUNCE_MS);
+    });
+
+    acts.append(remBtn, delBtn);
+    row.append(chk, body, acts);
+    itemsEl.appendChild(row);
+
+    if (isExpanded) {
+      const expWrap = document.createElement('div');
+      expWrap.className = 'task-exp-wrap';
+
+      const subRows = [];
+      if (subs && subs.length) {
+        for (const sub of subs) {
+          const sRow = document.createElement('div');
+          sRow.className = 'task-row is-subtask' + (sub.completed ? ' done' : '') + (justDoneTaskId === sub.id ? ' just-done' : '') + (enteringTaskId === sub.id ? ' entering' : '');
+          const sChk = document.createElement('button');
+          sChk.type = 'button';
+          sChk.className = 'task-chk';
+          sChk.textContent = sub.completed ? '✓' : '';
+          sChk.addEventListener('click', e => {
+            e.stopPropagation();
+            bump();
+            sub.completed = !sub.completed;
+            sub.status = sub.completed ? 'completed' : 'needsAction';
+            justDoneTaskId = sub.completed ? sub.id : '';
+            renderTasksDrawer();
+            if (justDoneTaskId) setTimeout(() => { justDoneTaskId = ''; }, 500);
+            if (String(sub.id).startsWith('tmp-')) {
+              const pend = pendingTaskOps.get(sub.id);
+              if (pend && pend.kind === 'create') pend.payload.completed = sub.completed;
+            } else {
+              pendingTaskOps.set(sub.id, { kind: 'update', listId: st.activeListId || '@default', taskId: sub.id, patch: { completed: sub.completed } });
+            }
+            scheduleTasksSync(TASKS_SYNC_DEBOUNCE_MS);
+          });
+          const sTitle = document.createElement('div');
+          sTitle.className = 'task-title';
+          sTitle.style.flex = '1';
+          sTitle.textContent = sub.title;
+          const sDel = document.createElement('button');
+          sDel.type = 'button';
+          sDel.className = 'task-act del';
+          sDel.textContent = '✕';
+          sDel.addEventListener('click', e => {
+            e.stopPropagation();
+            bump();
+            sRow.classList.add('removing');
+            setTimeout(() => {
+              st.tasks = st.tasks.filter(x => x.id !== sub.id);
+              renderTasksDrawer();
+              scheduleResize();
+            }, 220);
+            const subKey = String(sub.id);
+            const subPending = pendingTaskOps.get(subKey);
+            if (subPending && subPending.kind === 'create') pendingTaskOps.delete(subKey);
+            pendingTaskOps.set(subKey, { kind: 'delete', listId: st.activeListId || '@default', taskId: subKey, cascade: false });
+            scheduleTasksSync(TASKS_SYNC_DEBOUNCE_MS);
+          });
+          sRow.append(sChk, sTitle, sDel);
+          subRows.push(sRow);
+        }
+      }
+
+      const notesIn = document.createElement('input');
+      notesIn.type = 'text';
+      notesIn.className = 'task-det-in';
+      notesIn.placeholder = 'توضیحات...';
+      notesIn.value = t.notes || '';
+      const syncNotesClass = () => notesIn.classList.toggle('has-val', Boolean(String(notesIn.value || '').trim()));
+      syncNotesClass();
+      notesIn.addEventListener('input', () => { syncNotesClass(); bump(); });
+      notesIn.addEventListener('focus', bump);
+      notesIn.addEventListener('change', () => {
+        syncNotesClass();
+        bump();
+        t.notes = notesIn.value.trim();
+        const prev = pendingTaskOps.get(t.id);
+        if (prev && prev.kind === 'create') {
+          // Not synced yet: keep the note on the pending create instead of
+          // replacing it with an update that references a temporary id.
+          prev.payload.notes = t.notes;
+        } else {
+          const prevPatch = prev?.kind === 'update' ? prev.patch : {};
+          pendingTaskOps.set(t.id, {
+            kind: 'update',
+            listId: st.activeListId || '@default',
+            taskId: t.id,
+            patch: { ...prevPatch, notes: t.notes },
+          });
+        }
+        scheduleTasksSync(TASKS_SYNC_DEBOUNCE_MS);
+      });
+
+      const subForm = document.createElement('form');
+      subForm.className = 'task-sub-form';
+      const subIn = document.createElement('input');
+      subIn.type = 'text';
+      subIn.className = 'task-det-in';
+      subIn.placeholder = 'زیروظیفه جدید + Enter';
+      subIn.addEventListener('focus', bump);
+      subForm.appendChild(subIn);
+      subForm.addEventListener('submit', e => {
+        e.preventDefault();
+        bump();
+        const subTitle = String(subIn.value || '').trim();
+        if (!subTitle) return;
+        const tmpSubId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        st.tasks.push({
+          id: tmpSubId,
+          listId: st.activeListId || '@default',
+          parent: t.id,
+          title: subTitle,
+          notes: '',
+          tag: null,
+          reminderAt: '',
+          due: '',
+          completed: false,
+          status: 'needsAction',
+        });
+        enteringTaskId = tmpSubId;
+        expandedTaskId = t.id;
+        setTimeout(() => { if (enteringTaskId === tmpSubId) enteringTaskId = ''; }, 260);
+        subIn.value = '';
+        renderTasksDrawer();
+        scheduleResize();
+        pendingTaskOps.set(tmpSubId, {
+          kind: 'create',
+          payload: {
+            listId: st.activeListId || '@default',
+            parent: t.id,
+            title: subTitle,
+          },
+        });
+        scheduleTasksSync(TASKS_SYNC_DEBOUNCE_MS);
+      });
+
+      const colorsRow = document.createElement('div');
+      colorsRow.className = 'task-det-colors';
+      for (const preset of TASK_TAG_PRESETS) {
+        const cBtn = document.createElement('button');
+        cBtn.type = 'button';
+        cBtn.className = 'task-tag-opt' + (t.tag?.color === preset.color ? ' sel' : '');
+        cBtn.style.setProperty('--tc', preset.color);
+        cBtn.addEventListener('click', () => {
+          bump();
+          const nextTag = t.tag?.color === preset.color ? null : preset;
+          t.tag = nextTag;
+          renderTasksDrawer();
+          const prev = pendingTaskOps.get(t.id);
+          if (prev && prev.kind === 'create') {
+            prev.payload.tag = nextTag;
+          } else {
+            const prevPatch = prev?.kind === 'update' ? prev.patch : {};
+            pendingTaskOps.set(t.id, {
+              kind: 'update',
+              listId: st.activeListId || '@default',
+              taskId: t.id,
+              patch: { ...prevPatch, tag: nextTag },
+            });
+          }
+          scheduleTasksSync(TASKS_SYNC_DEBOUNCE_MS);
+        });
+        colorsRow.appendChild(cBtn);
+      }
+
+      expWrap.append(notesIn);
+      subRows.forEach(r => expWrap.appendChild(r));
+      expWrap.append(subForm, colorsRow);
+      itemsEl.appendChild(expWrap);
+    }
+  }
+}
+
+let remCalOffset = 0;
+let selectedRemIso = '';
+let addReminderAt = '';
+
+async function renderRemindJalaliCalendar() {
+  const grid = $('remCalGrid');
+  const monthEl = $('remCalMonth');
+  if (!grid || !monthEl) return;
+  let data = null;
+  try {
+    data = await window.widgetApi?.getJalaliMonth(remCalOffset);
+  } catch {}
+  if (!data) {
+    data = { monthTitle: S.monthTitle, cells: S.calendarCells || [], todayIso: '' };
+  }
+  monthEl.textContent = data.monthTitle || '';
+  if (!selectedRemIso) {
+    const todayCell = (data.cells || []).find(c => c.cls === 't');
+    selectedRemIso = todayCell?.isoDate || data.todayIso || new Date().toISOString().slice(0, 10);
+  }
+  grid.textContent = '';
+  for (const lbl of WEEKDAY_HEADERS) {
+    const b = document.createElement('b');
+    b.textContent = lbl;
+    grid.appendChild(b);
+  }
+  for (const cell of (data.cells || [])) {
+    const sp = document.createElement('span');
+    sp.textContent = cell.label;
+    if (cell.cls) sp.className = cell.cls;
+    if (cell.isoDate && cell.isoDate === selectedRemIso) sp.classList.add('sel');
+    if (cell.isoDate) {
+      sp.addEventListener('click', e => {
+        e.stopPropagation();
+        bump();
+        selectedRemIso = cell.isoDate;
+        for (const el of grid.querySelectorAll('span.sel')) el.classList.remove('sel');
+        sp.classList.add('sel');
+      });
+    }
+    grid.appendChild(sp);
+  }
+  scheduleResize();
+}
+
+function closeRemindPopover() {
+  const pop = $('tasksJalaliPop');
+  if (pop && !pop.hidden) {
+    pop.hidden = true;
+    remindTargetTask = null;
+    scheduleResize();
+  }
+}
+
+async function openRemindPopover(taskOrAdd) {
+  const pop = $('tasksJalaliPop');
+  if (!pop) return;
+  // Toggle closed if clicking the same clock icon again
+  if (!pop.hidden && remindTargetTask === taskOrAdd) {
+    closeRemindPopover();
+    return;
+  }
+  remindTargetTask = taskOrAdd;
+  remCalOffset = 0;
+
+  let baseDt = new Date(Date.now() + 60 * 60 * 1000);
+  if (taskOrAdd && taskOrAdd !== '__add__' && taskOrAdd.reminderAt) {
+    const parsed = Date.parse(taskOrAdd.reminderAt);
+    if (Number.isFinite(parsed)) baseDt = new Date(parsed);
+  } else if (taskOrAdd === '__add__' && addReminderAt) {
+    const parsed = Date.parse(addReminderAt);
+    if (Number.isFinite(parsed)) baseDt = new Date(parsed);
+  }
+  selectedRemIso = taskOrAdd && taskOrAdd !== '__add__' && taskOrAdd.due
+    ? taskOrAdd.due
+    : `${baseDt.getFullYear()}-${String(baseDt.getMonth() + 1).padStart(2, '0')}-${String(baseDt.getDate()).padStart(2, '0')}`;
+
+  const hIn = $('remHourIn');
+  const mIn = $('remMinIn');
+  if (hIn) hIn.value = String(baseDt.getHours()).padStart(2, '0');
+  if (mIn) mIn.value = String(baseDt.getMinutes()).padStart(2, '0');
+
+  pop.hidden = false;
+  await renderRemindJalaliCalendar();
+}
+
+(function initTasksDrawer() {
+  const hitZone = $('tasksBottomHit');
+  const pTasks = $('pTasks');
+  if (!hitZone || !pTasks) return;
+
+  const toggleDrawer = () => {
+    const opened = !pTasks.classList.contains('o');
+    if (!opened) resetTasksTransientUi();
+    animateTogglePanel(null, pTasks, opened);
+    bump();
+  };
+
+  hitZone.addEventListener('dblclick', e => {
+    e.stopPropagation();
+    toggleDrawer();
+  });
+
+  // Also allow double-clicking the Gmail bottom bar if it is visible
+  $('sec-gmail')?.addEventListener('dblclick', e => {
+    e.stopPropagation();
+    toggleDrawer();
+  });
+
+  // Keep auto-collapse timer alive while interacting inside Tasks drawer
+  pTasks.addEventListener('pointerdown', () => bump());
+  pTasks.addEventListener('keydown', () => bump());
+
+  // Dedicated MSI PC list: no list switcher UI needed
+
+  // Single colored tag dot button -> opens compact color menu
+  const tagBtn = $('tasksTagBtn');
+  const tagMenu = $('tasksTagMenu');
+  if (tagBtn && tagMenu) {
+    const updateTagBtn = () => {
+      if (selectedTaskTag) {
+        tagBtn.style.setProperty('--tc', selectedTaskTag.color);
+        tagBtn.classList.add('has-tag');
+        tagBtn.title = `تگ: ${selectedTaskTag.name}`;
+      } else {
+        tagBtn.style.removeProperty('--tc');
+        tagBtn.classList.remove('has-tag');
+        tagBtn.title = 'انتخاب تگ رنگی';
+      }
+    };
+    for (const preset of TASK_TAG_PRESETS) {
+      const opt = document.createElement('button');
+      opt.type = 'button';
+      opt.className = 'task-tag-opt';
+      opt.style.setProperty('--tc', preset.color);
+      opt.addEventListener('click', () => {
+        bump();
+        if (selectedTaskTag && selectedTaskTag.color === preset.color) {
+          selectedTaskTag = null;
+          opt.classList.remove('sel');
+        } else {
+          selectedTaskTag = preset;
+          for (const sib of tagMenu.querySelectorAll('.task-tag-opt')) sib.classList.remove('sel');
+          opt.classList.add('sel');
+        }
+        updateTagBtn();
+        tagMenu.hidden = true;
+        scheduleResize();
+      });
+      tagMenu.appendChild(opt);
+    }
+    tagBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      bump();
+      tagMenu.hidden = !tagMenu.hidden;
+      scheduleResize();
+    });
+  }
+
+  // Jalali calendar reminder picker for adding a new task
+  const remToggleBtn = $('tasksRemToggleBtn');
+  const clearAddReminder = () => {
+    addReminderAt = '';
+    remToggleBtn?.classList.remove('active');
+  };
+  if (remToggleBtn) {
+    remToggleBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      bump();
+      openRemindPopover('__add__');
+    });
+  }
+
+  // Click anywhere outside the Jalali picker / tag menu to close them
+  document.addEventListener('pointerdown', e => {
+    const pop = $('tasksJalaliPop');
+    if (pop && !pop.hidden && !e.target.closest('#tasksJalaliPop, #tasksRemToggleBtn, .task-act')) {
+      closeRemindPopover();
+    }
+    if (tagMenu && !tagMenu.hidden && !e.target.closest('#tasksTagMenu, #tasksTagBtn')) {
+      tagMenu.hidden = true;
+      scheduleResize();
+    }
+  });
+
+  // A sync may have arrived while a note/subtask field was focused. Refresh the
+  // list once the field loses focus, after any pending save has been queued.
+  document.addEventListener('focusout', e => {
+    const el = e.target;
+    if (!el || !el.classList || !el.classList.contains('task-det-in')) return;
+    setTimeout(() => {
+      if (!tasksRenderPending || tasksHasPendingOps() || isTaskDetailInputFocused()) return;
+      tasksRenderPending = false;
+      renderTasksDrawer();
+    }, 0);
+  });
+
+  // Clear-done button removed; completed tasks stay muted at the bottom
+
+  $('tasksAddForm')?.addEventListener('submit', e => {
+    e.preventDefault();
+    bump();
+    const input = $('tasksInput');
+    const title = String(input?.value || '').trim();
+    if (!title) return;
+    const reminderAt = addReminderAt;
+    const listId = S.googleTasks?.activeListId || '@default';
+    const tmpId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newTask = {
+      id: tmpId,
+      listId,
+      title,
+      notes: '',
+      tag: selectedTaskTag,
+      reminderAt,
+      due: reminderAt ? reminderAt.slice(0, 10) : '',
+      completed: false,
+      status: 'needsAction',
+    };
+    if (!S.googleTasks) S.googleTasks = { connected: true, lists: [], activeListId: listId, tasks: [] };
+    if (!Array.isArray(S.googleTasks.tasks)) S.googleTasks.tasks = [];
+    // Insert right under the last active task (before completed tasks) with smooth fade-in
+    const firstDoneIdx = S.googleTasks.tasks.findIndex(t => t.completed);
+    if (firstDoneIdx === -1) S.googleTasks.tasks.push(newTask);
+    else S.googleTasks.tasks.splice(firstDoneIdx, 0, newTask);
+    enteringTaskId = tmpId;
+    setTimeout(() => { if (enteringTaskId === tmpId) enteringTaskId = ''; }, 320);
+    input.value = '';
+    clearAddReminder();
+    if (tagMenu) tagMenu.hidden = true;
+    closeRemindPopover();
+    renderTasksDrawer();
+    scheduleResize();
+
+    pendingTaskOps.set(tmpId, {
+      kind: 'create',
+      payload: {
+        listId,
+        title,
+        tag: newTask.tag,
+        reminderAt,
+        due: newTask.due,
+      },
+    });
+    scheduleTasksSync(TASKS_SYNC_DEBOUNCE_MS);
+  });
+
+  $('remCalPrev')?.addEventListener('click', e => {
+    e.stopPropagation();
+    bump();
+    remCalOffset -= 1;
+    renderRemindJalaliCalendar();
+  });
+  $('remCalNext')?.addEventListener('click', e => {
+    e.stopPropagation();
+    bump();
+    remCalOffset += 1;
+    renderRemindJalaliCalendar();
+  });
+  $('tasksRemindSaveBtn')?.addEventListener('click', () => {
+    bump();
+    if (!selectedRemIso) return;
+    const [y, m, d] = selectedRemIso.split('-').map(Number);
+    const hh = Math.max(0, Math.min(23, Number($('remHourIn')?.value) || 0));
+    const mm = Math.max(0, Math.min(59, Number($('remMinIn')?.value) || 0));
+    const dt = new Date(y, m - 1, d, hh, mm, 0, 0);
+    if (Number.isNaN(dt.getTime())) return;
+    const isoStr = dt.toISOString();
+    const target = remindTargetTask;
+    closeRemindPopover();
+
+    if (target === '__add__') {
+      addReminderAt = isoStr;
+      remToggleBtn?.classList.add('active');
+    } else if (target) {
+      target.reminderAt = isoStr;
+      target.due = selectedRemIso;
+      renderTasksDrawer();
+      scheduleResize();
+      const pendingCreate = pendingTaskOps.get(target.id);
+      if (pendingCreate && pendingCreate.kind === 'create') {
+        // Still local: let the pending create carry the reminder so the task
+        // and its calendar event are created together.
+        pendingCreate.payload.reminderAt = isoStr;
+        pendingCreate.payload.due = selectedRemIso;
+      } else {
+        pendingTaskOps.set(`rem-${target.id}`, {
+          kind: 'remind',
+          payload: {
+            listId: S.googleTasks?.activeListId || '@default',
+            taskId: String(target.id).startsWith('tmp-') ? '' : target.id,
+            title: target.title,
+            notes: target.notes,
+            tag: target.tag,
+            startIso: isoStr,
+          },
+        });
+      }
+      scheduleTasksSync(TASKS_SYNC_DEBOUNCE_MS);
+    }
+  });
 })();
 
 render();

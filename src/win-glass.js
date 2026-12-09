@@ -21,7 +21,16 @@ const WINCOMPATTRDATA = koffi.struct('WINDOWCOMPOSITIONATTRIBDATA', {
   SizeOfData: 'uintptr_t',
 });
 
+const RECT = koffi.struct('RECT', {
+  left: 'int32',
+  top: 'int32',
+  right: 'int32',
+  bottom: 'int32',
+});
+
 const DwmSetWindowAttribute = dwmapi.func('long __stdcall DwmSetWindowAttribute(uintptr_t hwnd, uint32 dwAttribute, uint32* pvAttribute, uint32 cbAttribute)');
+const DwmGetWindowAttribute = dwmapi.func('long __stdcall DwmGetWindowAttribute(uintptr_t hwnd, uint32 dwAttribute, void* pvAttribute, uint32 cbAttribute)');
+const GetWindowRect = user32.func('bool __stdcall GetWindowRect(uintptr_t hwnd, void* lpRect)');
 const ReleaseCapture = user32.func('bool __stdcall ReleaseCapture()');
 const SendMessageW = user32.func('intptr_t __stdcall SendMessageW(uintptr_t hwnd, uint32 msg, uintptr_t wParam, intptr_t lParam)');
 const PostMessageW = user32.func('bool __stdcall PostMessageW(uintptr_t hwnd, uint32 msg, uintptr_t wParam, intptr_t lParam)');
@@ -116,6 +125,65 @@ function isDesktopForeground() {
     return cls === 'Progman' || cls === 'WorkerW';
   } catch {
     return false;
+  }
+}
+
+/**
+ * Returns true when no visible, non-cloaked application window overlaps the widget's bounds
+ * (i.e. the widget sits on the clear desktop and should not vanish when returning to its layer).
+ */
+function isWidgetOnClearDesktop(win, screenRect = null) {
+  try {
+    if (!win || win.isDestroyed()) return true;
+    const selfHwnd = bufferToHwnd(win.getNativeWindowHandle());
+    const mb = screenRect || win.getBounds();
+    const wx1 = mb.x;
+    const wy1 = mb.y;
+    const wx2 = mb.x + mb.width;
+    const wy2 = mb.y + mb.height;
+
+    const desktopShell = findDesktopShellHost();
+    const skipClasses = new Set(['Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'NotifyIconOverflowWindow', 'Windows.UI.Core.CoreWindow']);
+    const rectBuf = Buffer.alloc(16);
+    const cloakedBuf = Buffer.alloc(4);
+    const clsBuf = Buffer.alloc(128);
+
+    // Walk top-level windows from top to bottom in z-order (GW_HWNDNEXT = 2)
+    let cur = GetWindow(selfHwnd, 2);
+    let steps = 0;
+    while (cur && steps < 400) {
+      steps += 1;
+      const curBig = BigInt(cur);
+      if (desktopShell && curBig === desktopShell) break;
+      if (curBig !== selfHwnd && IsWindowVisible(cur) && !IsIconic(cur)) {
+        const len = GetClassNameW(cur, clsBuf, 64);
+        const cls = len > 0 ? clsBuf.toString('utf16le', 0, len * 2) : '';
+        if (!skipClasses.has(cls)) {
+          const exStyle = BigInt(GetWindowLongPtrW(cur, GWL_EXSTYLE));
+          const isTool = (exStyle & WS_EX_TOOLWINDOW) !== 0n;
+          if (!isTool) {
+            cloakedBuf.writeUInt32LE(0, 0);
+            const hr = DwmGetWindowAttribute(cur, 14 /* DWMWA_CLOAKED */, cloakedBuf, 4);
+            const cloaked = hr === 0 && cloakedBuf.readUInt32LE(0) !== 0;
+            if (!cloaked && GetWindowRect(cur, rectBuf)) {
+              const left = rectBuf.readInt32LE(0);
+              const top = rectBuf.readInt32LE(4);
+              const right = rectBuf.readInt32LE(8);
+              const bottom = rectBuf.readInt32LE(12);
+              const w = right - left;
+              const h = bottom - top;
+              if (w > 4 && h > 4 && left < wx2 && right > wx1 && top < wy2 && bottom > wy1) {
+                return false;
+              }
+            }
+          }
+        }
+      }
+      cur = GetWindow(cur, 2);
+    }
+    return true;
+  } catch {
+    return isDesktopForeground();
   }
 }
 
@@ -328,6 +396,7 @@ module.exports = {
   applyWidgetWindowFlags,
   isWindowMinimized,
   isDesktopForeground,
+  isWidgetOnClearDesktop,
   isUserInFullscreenApp,
   beginNativeDrag,
   ensureDesktopZOrder,
