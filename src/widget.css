@@ -18,18 +18,20 @@
  --pad:15px;
  --pad-y:calc(var(--pad) * .92);
  --pad-x:calc(var(--pad) * 1.15);
+ --glass-tint:0.26;
+ --glass-blur:7px;
+ --rim:1;
+ --tint-rgb:12, 30, 40;
  --glass-alpha:.28;
  --bg-alpha:var(--glass-alpha);
  --hs-alpha:0;
- --border-alpha:.22;
- --border-rgb:255,255,255;
  --sheen-on:1;
  --accent-glass-rgb:18,22,30;
  --accent-rgb:138,180,255;
  --accent-soft:#ffd9a0;
  --accent-win:#0078d4;
  --accent-win-rgb:0,120,212;
- --shadow-alpha:.20;
+ --shadow-alpha:.28;
  --fs:1;
  --font-family:'Vazirmatn',Tahoma,sans-serif;
  box-sizing:border-box;
@@ -37,42 +39,75 @@
 *{box-sizing:border-box;margin:0}
 html,body{background:transparent!important;overflow:hidden;user-select:none;-webkit-user-select:none}
 body{font-family:var(--font-family);color:var(--ink);padding:var(--body-pad);pointer-events:none;height:100vh;position:relative}
-/* No border box: the only outline is the 1px ring drawn by .w::after below, which is fully
-   transparent when --border-alpha is 0 in every tone / effect / sheen combination. */
+/* Glass card: .wall-host paints the real desktop wallpaper slice behind the transparent Electron
+   window, while .w + .lg__tint + .lg__shine + ::before/::after implement the layered glass. */
 .w{
- position:relative;z-index:1;width:var(--card-w);border:0;border-radius:var(--card-r);overflow:hidden;pointer-events:auto;
- /* Glass is painted by this page, not by Windows: .wall-host draws the piece of wallpaper that
-    sits behind the card, .wall-blur frosts it and .lg__tint carries the opacity slider. The tone
-    below is only the fallback for an unreadable wallpaper. */
- --glass-rgb:14,18,28;
- --bg-tone:rgba(var(--glass-rgb),var(--bg-alpha));
- background:var(--bg-tone);
- box-shadow:inset 0 1px 0 rgba(255,255,255,calc(.28 * var(--sheen-on))),inset 0 -1px 0 rgba(0,0,0,calc(.18 * var(--sheen-on)));
+ position:relative;isolation:isolate;z-index:1;width:var(--card-w);border-radius:var(--card-r);overflow:hidden;pointer-events:auto;
+ background:
+  linear-gradient(8deg,#ffffff00,#ffffff14),
+  rgba(var(--tint-rgb),var(--glass-tint));
+ border:1px solid rgba(255,255,255,calc(.10 * var(--rim)));
 }
+/* Diagonal specular sheen */
+.w::before{
+ content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2;
+ background:linear-gradient(135deg,rgba(255,255,255,.26) 0%,rgba(255,255,255,.06) 35%,rgba(255,255,255,0) 60%);
+}
+/* Rim light ring (no backdrop-filter for light GPU usage) */
 .w::after{
- content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;
- box-shadow:inset 0 0 0 1px rgba(var(--border-rgb),var(--border-alpha));
- transition:box-shadow .6s;
+ content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:4;
+ padding:1.5px;
+ background:linear-gradient(135deg,
+  rgba(255,255,255,calc(.22 * var(--rim))),
+  rgba(255,255,255,calc(.02 * var(--rim))) 30%,
+  rgba(255,255,255,0) 55%,
+  rgba(255,255,255,calc(.02 * var(--rim))) 75%,
+  rgba(255,255,255,calc(.16 * var(--rim))));
+ mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);
 }
 .w.is-scroll{max-height:100%;overflow-y:auto;overflow-x:hidden}
 .w.is-scroll::-webkit-scrollbar{width:4px}
 .w.is-scroll::-webkit-scrollbar-track{background:transparent;margin:10px 0}
 .w.is-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.22);border-radius:99px}
 body.fx-subtle #fx{opacity:.48}
-.w.high-scrim{--bg-alpha:max(var(--hs-alpha,.52),var(--glass-alpha))}
 .w.high-scrim .in{text-shadow:0 1px 10px rgba(4,8,18,.78)}
 .w.no-sheen{--sheen-on:0}
 /* ===== glass: the wallpaper behind the card, frozen ===== */
 .wall-host{position:absolute;inset:0;z-index:0;border-radius:inherit;overflow:hidden;pointer-events:none}
-.wall-blur{position:absolute;inset:calc(-1 * var(--lg-pad,0px));background-image:var(--wall-img,none);background-size:var(--wall-size,auto);background-position:calc(var(--wall-x,0px) + var(--lg-pad,0px)) calc(var(--wall-y,0px) + var(--lg-pad,0px));background-repeat:no-repeat;filter:blur(var(--lg-blur,0px)) saturate(var(--lg-sat,100%)) brightness(var(--lg-bright,1))}
-.lg__tint,.lg__shine{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
-/* The tint sits above the frost, so it carries both the opacity slider and the accent glow. */
-.lg__tint{background-color:rgba(var(--glass-rgb,14,18,28),max(var(--lg-scrim,0),var(--bg-alpha)));background-image:radial-gradient(110% 80% at 15% 0%,rgba(var(--accent-rgb),.14),transparent 55%)}
-.lg__shine{box-shadow:inset 2px 2px 1px 0 rgba(255,255,255,calc(var(--lg-shine,.05) * var(--sheen-on))),inset -1px -1px 1px 1px rgba(255,255,255,calc(var(--lg-shine,.05) * var(--sheen-on)))}
-body.has-pad .w{
- box-shadow:inset 0 1px 0 rgba(255,255,255,calc(.24 * var(--sheen-on))),0 18px 46px -10px rgba(6,10,22,var(--shadow-alpha)),0 4px 16px -4px rgba(6,10,22,calc(var(--shadow-alpha) * .5));
+.wall-blur{
+ position:absolute;inset:calc(-1 * var(--lg-pad,0px));
+ background-image:var(--wall-img,none);background-size:var(--wall-size,auto);
+ background-position:calc(var(--wall-x,0px) + var(--lg-pad,0px)) calc(var(--wall-y,0px) + var(--lg-pad,0px));
+ background-repeat:no-repeat;
+ filter:blur(var(--glass-blur,7px)) saturate(190%) brightness(1.1) contrast(1.08);
 }
-body.has-pad .w.no-shadow{box-shadow:inset 0 1px 0 rgba(255,255,255,calc(.20 * var(--sheen-on)))}
+.lg__tint,.lg__shine{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
+.lg__tint{
+ background:
+  linear-gradient(8deg,#ffffff00,#ffffff14),
+  rgba(var(--tint-rgb),var(--glass-tint));
+}
+.lg__shine{
+ box-shadow:
+  inset 0 1px 0 rgba(255,255,255,calc(.28 * var(--rim))),
+  inset 0 14px 22px -12px rgba(255,255,255,calc(.38 * var(--rim))),
+  inset 14px 0 22px -14px rgba(255,255,255,calc(.22 * var(--rim))),
+  inset 0 -16px 24px -12px rgba(0,0,0,.28),
+  inset 0 0 28px rgba(255,255,255,.12);
+}
+/* No-shine mode: strip all diagonal gradients and make rim light uniform */
+.w.cart--no-shine{background:rgba(var(--tint-rgb),var(--glass-tint))}
+.w.cart--no-shine .lg__tint{background:rgba(var(--tint-rgb),var(--glass-tint))}
+.w.cart--no-shine .lg__shine{
+ box-shadow:
+  inset 0 0 0 1px rgba(255,255,255,calc(.28 * var(--rim))),
+  inset 0 0 22px rgba(255,255,255,calc(.22 * var(--rim))),
+  inset 0 0 28px rgba(255,255,255,.12);
+}
+.w.cart--no-shine::before{display:none}
+.w.cart--no-shine::after{background:rgba(255,255,255,calc(.16 * var(--rim)))}
+body.has-pad .w{box-shadow:0 10px 32px rgba(0,0,0,var(--shadow-alpha,.28))}
+body.has-pad .w.no-shadow{box-shadow:none}
 .scene{position:absolute;left:0;right:0;top:0;height:150px;z-index:1;pointer-events:none;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)}
 .azl{position:absolute;left:0;right:0;bottom:0;height:120px;z-index:2;pointer-events:none;opacity:0;transform-origin:bottom;background:radial-gradient(ellipse 85% 100% at 50% 100%,var(--az),transparent 70%)}
 .in{position:relative;z-index:3;padding:var(--pad-y) var(--pad-x) calc(var(--pad-y) - 1px);text-shadow:0 1px 8px rgba(6,10,20,.45);display:flex;flex-direction:column}
@@ -302,9 +337,9 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
    they never touch the border colour/alpha contract. */
 .w.m1{--mood-rim:rgba(143,233,176,.38)}
 .w.m2{--mood-rim:rgba(143,233,176,.55)}
-.w.m1::after,.w.m2::after{box-shadow:inset 0 0 0 1px rgba(var(--border-rgb),var(--border-alpha)),inset 0 0 0 1px var(--mood-rim,transparent),inset 0 0 14px -6px var(--mood-rim,transparent)}
+.w.m1::after,.w.m2::after{box-shadow:inset 0 0 0 1px var(--mood-rim,transparent),inset 0 0 14px -6px var(--mood-rim,transparent)}
 .w.m2::after{animation:mood 3s ease-in-out infinite}
-@keyframes mood{0%,100%{box-shadow:inset 0 0 0 1px rgba(var(--border-rgb),var(--border-alpha)),inset 0 0 0 1px rgba(143,233,176,.45),inset 0 0 14px -6px rgba(143,233,176,.2)}50%{box-shadow:inset 0 0 0 1px rgba(var(--border-rgb),var(--border-alpha)),inset 0 0 0 1px rgba(143,233,176,.8),inset 0 0 22px -4px rgba(143,233,176,.4)}}
+@keyframes mood{0%,100%{box-shadow:inset 0 0 0 1px rgba(143,233,176,.45),inset 0 0 14px -6px rgba(143,233,176,.2)}50%{box-shadow:inset 0 0 0 1px rgba(143,233,176,.8),inset 0 0 22px -4px rgba(143,233,176,.4)}}
 #wk.hol{color:var(--off)}
 #wk.hol-official{color:#8ab4ff}
 #wk.off{color:var(--faint)}

@@ -24,8 +24,8 @@
   // #[lum] brightness under the card (>0.38 means a bright wallpaper needs a darker scrim).
   const BRIGHT_WALL_LUM = 0.38;
 
-  // Pixel blur of the wallpaper slice at 100% frost (the matte strength slider).
-  const FROST_MAX_BLUR = 34;
+  // Pixel blur of the wallpaper slice at 100% frost (clamped 0..12px for GPU efficiency).
+  const FROST_MAX_BLUR = 12;
 
   /**
    * Scrim alpha applied by the high-scrim fallback for a given wallpaper luminance. The card is
@@ -68,35 +68,39 @@
     const opNorm = opacityPct / 100;
     const frostPct = clamp(src.glassFrost, 0, 100, 55);
     const frost = frostPct / 100;
-    const frostBlur = FROST_MAX_BLUR * frost;
+    const frostBlur = clamp(FROST_MAX_BLUR * frost, 0, 12, 7);
     const borderPct = clamp(src.glassBorderAlpha, 0, 65, 22);
     const borderAlpha = borderPct / 100;
+    // Map border slider (0..60, default 22) -> --rim (0..1.5, default 1.0).
+    const rim = clamp(
+      borderPct <= 22 ? borderPct / 22 : 1 + ((borderPct - 22) / 38) * 0.5,
+      0,
+      1.5,
+      1
+    );
     const sheenOn = src.glassSheen === false ? 0 : 1;
     const luminance = clamp(src.windowsAccent?.wallLuminance, 0, 1, 0.12);
     const adaptive = src.adaptiveContrast !== false;
     const highScrim = adaptive && luminance > BRIGHT_WALL_LUM && opNorm < 0.5;
     const scrimAlpha = highScrim ? highScrimAlpha(luminance) : 0;
-    const shadowAlpha = src.shadowMode === 'strong' ? 0.36 : src.shadowMode === 'none' ? 0 : 0.2;
+    const glassTint = highScrim ? Math.max(scrimAlpha, opNorm) : opNorm;
+    const shadowAlpha = src.shadowMode === 'strong' ? 0.36 : src.shadowMode === 'none' ? 0 : 0.28;
 
     return {
       vars: {
+        '--glass-tint': glassTint.toFixed(2),
+        '--glass-blur': `${frostBlur.toFixed(1)}px`,
+        '--rim': rim.toFixed(2),
         '--glass-alpha': opNorm.toFixed(2),
         '--hs-alpha': scrimAlpha.toFixed(2),
-        // Frost (matte) layer: the wallpaper slice behind the card, blurred by --lg-blur.
-        '--lg-blur': `${frostBlur.toFixed(1)}px`,
+        // Padding so Gaussian blur on the wallpaper slice never bleeds at the card edges.
         '--lg-pad': `${frostBlur > 0 ? Math.ceil(frostBlur * 2.5) + 2 : 0}px`,
-        '--lg-tint': `rgba(255,255,255,${(0.3 * frost).toFixed(3)})`,
-        '--lg-scrim': (0.16 + 0.26 * frost).toFixed(3),
-        '--lg-sat': `${Math.round(100 + 15 * frost)}%`,
-        '--lg-bright': (1 + 0.04 * frost).toFixed(3),
-        '--lg-shine': (0.04 + 0.12 * frost).toFixed(2),
-        '--border-alpha': borderAlpha.toFixed(2),
-        '--border-rgb': '255,255,255',
         '--sheen-on': sheenOn ? '1' : '0',
         '--shadow-alpha': shadowAlpha.toFixed(2),
       },
       classes: {
         'high-scrim': highScrim,
+        'cart--no-shine': sheenOn === 0,
         'no-sheen': sheenOn === 0,
       },
       info: {
@@ -104,6 +108,9 @@
         frostPct,
         borderPct,
         borderAlpha,
+        rim,
+        glassTint,
+        glassBlurPx: frostBlur,
         sheenOn,
         highScrim,
         scrimAlpha,
@@ -133,8 +140,6 @@
   }
 
   const api = { computeAppearance, applyAppearance, highScrimAlpha, accentGlassRgb, rgbaAlphas, BRIGHT_WALL_LUM };
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  if (typeof window !== 'undefined') window.WidgetAppearance = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.WidgetAppearance = api;
 })();

@@ -433,7 +433,7 @@ function applyThemeVars() {
   // Glass values (opacity, border alpha, sheen, adaptive scrim) come from one pure module so
   // the CSS contract and the tests can never drift from what the widget actually applies.
   if (appearanceApi) appearanceApi.applyAppearance(document, wEl, appearanceApi.computeAppearance(S));
-  else root.style.setProperty('--glass-alpha', opNorm.toFixed(2));
+  else root.style.setProperty('--glass-tint', opNorm.toFixed(2));
   root.style.setProperty('--font-family', fontStack);
   root.style.setProperty('--fs', fs.toFixed(2));
 
@@ -445,7 +445,7 @@ function applyThemeVars() {
   if (S.windowsAccent?.winHex) root.style.setProperty('--accent-win', S.windowsAccent.winHex);
   if (S.windowsAccent?.winRgb) root.style.setProperty('--accent-win-rgb', S.windowsAccent.winRgb);
 
-  const sa = S.shadowMode === 'strong' ? 0.36 : S.shadowMode === 'none' ? 0 : 0.20;
+  const sa = S.shadowMode === 'strong' ? 0.36 : S.shadowMode === 'none' ? 0 : 0.28;
   if (!appearanceApi) root.style.setProperty('--shadow-alpha', sa.toFixed(2));
   document.body.classList.add('has-pad');
 
@@ -458,6 +458,7 @@ function applyThemeVars() {
 
   wEl.classList.toggle('is-scroll', Boolean(S.scroll));
   wEl.classList.toggle('no-shadow', S.shadowMode === 'none');
+  wEl.classList.toggle('cart--no-shine', S.glassSheen === false);
   wEl.classList.toggle('no-sheen', S.glassSheen === false);
   wEl.classList.toggle('layout-wide', S.layoutMode === 'wide');
   wEl.classList.toggle('layout-strip', S.layoutMode === 'strip');

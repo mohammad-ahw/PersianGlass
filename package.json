@@ -7,7 +7,8 @@
     "start": "electron .",
     "test": "node --test",
     "announce": "node scripts/announce.js",
-    "dist": "electron-builder --win portable",
+    "sync-registry": "node scripts/sync-registry.js",
+    "dist": "electron-builder --win portable && node scripts/sync-registry.js",
     "browserless": "node scripts/browserless-check.js"
   },
   "dependencies": {

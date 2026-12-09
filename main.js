@@ -35,11 +35,39 @@ const appearanceMath = require('./src/appearance');
 const updater = require('./src/updater');
 const broadcast = require('./src/broadcast');
 const customNotifier = require('./src/custom-notifications');
+const appIdentity = require('./src/app-identity');
 
-const APP_DISPLAY_NAME = 'Persian Glass Widget';
-const APP_USER_MODEL_ID = 'com.persian.glasswidget';
+const APP_DISPLAY_NAME = appIdentity.APP_DISPLAY_NAME;
+const APP_USER_MODEL_ID = appIdentity.APP_USER_MODEL_ID;
 const APP_ICON_PNG = path.join(__dirname, 'assets', 'icon.png');
 const APP_ICON_ICO = path.join(__dirname, 'assets', 'icon.ico');
+let extractedToastIconIco = '';
+let extractedToastIconPng = '';
+let cachedWindowIcon = null;
+
+function getWindowIcon() {
+  if (cachedWindowIcon && !cachedWindowIcon.isEmpty()) return cachedWindowIcon;
+  const candidates = process.platform === 'win32'
+    ? [extractedToastIconIco, APP_ICON_ICO, extractedToastIconPng, APP_ICON_PNG]
+    : [APP_ICON_PNG, extractedToastIconPng];
+  for (const p of candidates) {
+    if (!p || !fs.existsSync(p)) continue;
+    try {
+      const img = nativeImage.createFromPath(p);
+      if (img && !img.isEmpty()) {
+        cachedWindowIcon = img;
+        return cachedWindowIcon;
+      }
+    } catch {}
+  }
+  return fs.existsSync(APP_ICON_ICO) ? APP_ICON_ICO : APP_ICON_PNG;
+}
+
+function getToastNotificationIcon() {
+  if (extractedToastIconPng && fs.existsSync(extractedToastIconPng)) return extractedToastIconPng;
+  if (extractedToastIconIco && fs.existsSync(extractedToastIconIco)) return extractedToastIconIco;
+  return fs.existsSync(APP_ICON_PNG) ? APP_ICON_PNG : undefined;
+}
 // Windows shows the app identity (name + icon) in the taskbar, Alt+Tab, tray tooltip and toast
 // headers, so set it before the single-instance lock and before any window exists.
 // The settings folder is named after the package, so renaming the app for the UI must not move
@@ -1604,7 +1632,7 @@ async function showCustomMenu() {
       minimizable: false,
       skipTaskbar: true,
       alwaysOnTop: true,
-      icon: APP_ICON_PNG,
+      icon: getWindowIcon(),
       show: false,
       backgroundColor: '#00000000',
       backgroundMaterial: 'acrylic',
@@ -1720,7 +1748,7 @@ function openSettingsWindow() {
     resizable: false,
     skipTaskbar: false,
     alwaysOnTop: true,
-    icon: APP_ICON_PNG,
+    icon: getWindowIcon(),
     show: false,
     backgroundColor: '#00000000',
     backgroundMaterial: 'mica',
@@ -1736,6 +1764,7 @@ function openSettingsWindow() {
     shown = true;
     const accent = getWindowsAccentInfo();
     winGlass.applyNativeGlass(settingsWin, { mode: 'acrylic', cornerMode: 'round', tone: 'neutral', accentBgr: accent.accentBgr, useSystemMaterial: true });
+    try { settingsWin.setIcon(getWindowIcon()); } catch {}
     settingsWin.show();
     settingsWin.moveTop();
     settingsWin.focus();
@@ -1773,7 +1802,7 @@ async function createMainWindow() {
     fullscreenable: false,
     skipTaskbar: true,
     focusable: true,
-    icon: APP_ICON_PNG,
+    icon: getWindowIcon(),
     show: false,
     backgroundColor: '#00000000',
     webPreferences: {
@@ -1882,11 +1911,14 @@ function applyLoginItem(openAtLogin) {
   // packaged portable build, the unpacked exe for a dev run, never the temp copy of a portable
   // run — that path is deleted on exit, so Windows started nothing and auto-start looked broken.
   if (app.isPackaged) {
-    app.setLoginItemSettings({ openAtLogin, path: launcherExePath(), args: [] });
+    const exe = launcherExePath();
+    if (openAtLogin) appIdentity.syncAutoStartRegistryIfChanged({ targetExePath: exe, execFn: execFileSync });
+    app.setLoginItemSettings({ openAtLogin, path: exe, args: [] });
     return;
   }
   const packagedExe = path.join(__dirname, 'dist', 'win-unpacked', `${APP_DISPLAY_NAME}.exe`);
   if (fs.existsSync(packagedExe)) {
+    if (openAtLogin) appIdentity.syncAutoStartRegistryIfChanged({ targetExePath: packagedExe, execFn: execFileSync });
     app.setLoginItemSettings({ openAtLogin, path: packagedExe, args: [] });
     return;
   }
@@ -1901,34 +1933,18 @@ function applyLoginItem(openAtLogin) {
 /**
  * Copies the packaged icon to a real file: the Windows shell cannot read a path inside app.asar.
  */
-function extractToastIcon() {
-  try {
-    const dest = path.join(app.getPath('userData'), 'app-icon.ico');
-    if (!fs.existsSync(dest) || fs.statSync(dest).size === 0) {
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.copyFileSync(APP_ICON_ICO, dest);
-    }
-    return dest;
-  } catch {
-    return '';
-  }
-}
-
-/**
- * Registers the per-user toast identity for this AppUserModelID. Windows resolves a Win32 app's
- * notification header from this key; without it a packaged app can still be labelled "Electron"
- * even when the Start Menu shortcut itself is correct.
- */
 function ensureToastIdentity() {
-  if (process.platform !== 'win32') return;
-  try {
-    const key = `HKCU\\Software\\Classes\\AppUserModelId\\${APP_USER_MODEL_ID}`;
-    execFileSync('reg.exe', ['add', key, '/v', 'DisplayName', '/t', 'REG_SZ', '/d', APP_DISPLAY_NAME, '/f'], { windowsHide: true, timeout: 4000 });
-    const icon = extractToastIcon();
-    if (icon) {
-      execFileSync('reg.exe', ['add', key, '/v', 'IconUri', '/t', 'REG_SZ', '/d', icon, '/f'], { windowsHide: true, timeout: 4000 });
-    }
-  } catch {}
+  const res = appIdentity.ensureToastRegistryIdentity({
+    userDataDir: app.getPath('userData'),
+    iconIcoPath: APP_ICON_ICO,
+    iconPngPath: APP_ICON_PNG,
+    displayName: APP_DISPLAY_NAME,
+    appUserModelId: APP_USER_MODEL_ID,
+    execFn: execFileSync,
+  });
+  extractedToastIconIco = res.iconIco;
+  extractedToastIconPng = res.iconPng;
+  if (res.updated) cachedWindowIcon = null;
 }
 
 function ensureStartMenuShortcut() {
@@ -1977,7 +1993,7 @@ function showDesktopToast(title, body) {
   // shortcut registered for this AppUserModelID instead of the legacy tray balloon owner.
   if (Notification.isSupported()) {
     try {
-      new Notification({ title, body, icon: APP_ICON_PNG }).show();
+      new Notification({ title, body, icon: getToastNotificationIcon() }).show();
       return;
     } catch {}
   }
@@ -3609,7 +3625,7 @@ async function runAutoUpdateCheck({ manual = false } = {}) {
         new Notification({
           title: APP_DISPLAY_NAME,
           body: `نسخه جدید ${res.remoteVersion} یافت شد؛ در حال دانلود و بروزرسانی خودکار...`,
-          icon: fs.existsSync(APP_ICON_PNG) ? APP_ICON_PNG : undefined,
+          icon: getToastNotificationIcon(),
           silent: true,
         }).show();
       }
