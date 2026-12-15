@@ -8,7 +8,9 @@
     "test": "node --test",
     "announce": "node scripts/announce.js",
     "sync-registry": "node scripts/sync-registry.js",
-    "dist": "electron-builder --win portable && node scripts/sync-registry.js",
+    "dist": "electron-builder --win && node scripts/sync-registry.js",
+    "dist:installer": "electron-builder --win nsis && node scripts/sync-registry.js",
+    "dist:portable": "electron-builder --win portable && node scripts/sync-registry.js",
     "browserless": "node scripts/browserless-check.js"
   },
   "dependencies": {
@@ -27,6 +29,7 @@
       "settings-preload.js",
       "menu-preload.js",
       "pulse-preload.js",
+      "wizard-preload.js",
       "src/**/*",
       "data/**/*",
       "assets/icon.png",
@@ -37,15 +40,38 @@
       "icon": "assets/icon.ico",
       "target": [
         {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
           "target": "portable",
           "arch": [
             "x64"
           ]
         }
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Persian Glass Widget",
+      "uninstallDisplayName": "Persian Glass Widget",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico",
+      "artifactName": "Persian Glass Widget Setup ${version}.${ext}"
     }
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "playwright-core": "1.65.2"

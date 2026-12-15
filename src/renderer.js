@@ -88,7 +88,7 @@ const S = {
   flightPulse: false,
   calendarNotice: null,
   googleEvents: [],
-  googleTasks: { connected: false, scopeMissing: false, lists: [], activeListId: '@default', tasks: [], error: '' },
+  googleTasks: { connected: false, scopeMissing: false, authExpired: false, lists: [], activeListId: '@default', tasks: [], error: '' },
   curTemp: null,
   todayMin: null,
   todayMax: null,
@@ -137,17 +137,14 @@ const S = {
   showHourlyForecast: true,
   showDailyForecast: true,
   showAzanClock: true,
-  sectionOrder: ['header', 'weather', 'azan', 'gmail'],
-  sectionsEnabled: { header: true, weather: true, azan: true, gmail: false },
+  sectionOrder: ['header', 'weather', 'azan'],
+  sectionsEnabled: { header: true, weather: true, azan: true },
   tempUnit: 'C',
   idleMs: 45000,
   workStart: 420,
   workEnd: 1020,
   showWorkCounter: true,
   weekendMode: 'thufri',
-  googleEvents: [],
-  googleUnreadCount: null,
-  googleLatestSubject: '',
 };
 
 let fxKey = '';
@@ -477,10 +474,10 @@ function updateAnimationPausedState() {
   document.body.classList.toggle('paused', shouldPause);
 }
 
-function applySectionLayout(hasGmail) {
+function applySectionLayout() {
   const order = Array.isArray(S.sectionOrder) && S.sectionOrder.length
     ? S.sectionOrder
-    : ['header', 'weather', 'azan', 'gmail'];
+    : ['header', 'weather', 'azan'];
   const root = $('sectionsRoot');
   const en = S.sectionsEnabled || {};
   const vis = {
@@ -489,7 +486,6 @@ function applySectionLayout(hasGmail) {
     // The Azan row is also the widget's notification line. If the user hides the Azan section,
     // keep it available only while a custom/calendar/flight/work-end notice is actually showing.
     azan: en.azan !== false || Boolean(S.customNotice || S.calendarNotice || S.flightPulse || S.workEndPulse),
-    gmail: en.gmail === true && hasGmail,
   };
   // Re-appending the sections on every 2-second clock render restarts their CSS animations
   // (the Azan halo/ring), so the DOM is only touched when the layout actually changes.
@@ -1300,23 +1296,7 @@ function render() {
     }
   }
 
-  // Gmail (safe DOM nodes + textContent)
-  const hasGmail = typeof S.googleUnreadCount === 'number';
-  if (changed('gmail', [hasGmail, S.googleUnreadCount, S.googleLatestSubject])) {
-    const gt = $('gmailText');
-    gt.textContent = '';
-    if (hasGmail) {
-      gt.append(document.createTextNode('ایمیل خوانده‌نشده: '));
-      const b = document.createElement('b');
-      b.textContent = fa(S.googleUnreadCount);
-      gt.appendChild(b);
-      $('gmailSub').textContent = S.googleLatestSubject ? String(S.googleLatestSubject).slice(0, 28) : 'Gmail';
-    } else {
-      $('gmailSub').textContent = '';
-    }
-  }
-
-  applySectionLayout(hasGmail);
+  applySectionLayout();
   if (changed('tasks', [S.googleTasks]) && !tasksHasPendingOps()) {
     if (isTaskDetailInputFocused()) tasksRenderPending = true;
     else { tasksRenderPending = false; renderTasksDrawer(); }
@@ -1402,7 +1382,7 @@ document.addEventListener('visibilitychange', () => {
   }, 2000);
 
   wEl.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || e.target.closest('#gearBtn, .cal-btn, .todo-item, .tasks-panel, input, select, button, label')) return;
+    if (e.button !== 0 || e.target.closest('#gearBtn, .cal-btn, .tasks-panel, input, select, button, label')) return;
     down = true;
     sx = e.screenX;
     sy = e.screenY;
@@ -1509,11 +1489,15 @@ async function flushTasksQueue() {
     }
   };
   let syncedState = null;
+  let authFailed = false;
+  // Ops that ran (or were intentionally skipped). A network failure must not lose the rest:
+  // they are put back in the queue so the next flush sends them.
+  const completed = new Set();
   try {
     for (const [localKey, op] of ops) {
       if (op.kind === 'create') {
         const rawParent = String(op.payload?.parent || '');
-        if (rawParent.startsWith('tmp-') && !idMap.has(rawParent)) continue;
+        if (rawParent.startsWith('tmp-') && !idMap.has(rawParent)) { completed.add(localKey); continue; }
         const created = await window.widgetApi?.createTask({
           ...op.payload,
           parent: rawParent ? resolveId(rawParent) : rawParent,
@@ -1524,11 +1508,11 @@ async function flushTasksQueue() {
         }
       } else if (op.kind === 'update') {
         const taskId = resolveId(op.taskId);
-        if (String(taskId).startsWith('tmp-')) continue;
+        if (String(taskId).startsWith('tmp-')) { completed.add(localKey); continue; }
         await window.widgetApi?.updateTask({ listId: op.listId, taskId, patch: op.patch, skipSync: true });
       } else if (op.kind === 'delete') {
         const taskId = resolveId(op.taskId);
-        if (String(taskId).startsWith('tmp-')) continue;
+        if (String(taskId).startsWith('tmp-')) { completed.add(localKey); continue; }
         await window.widgetApi?.deleteTask({ listId: op.listId, taskId, skipSync: true, cascade: op.cascade !== false });
       } else if (op.kind === 'clearDone') {
         await window.widgetApi?.clearCompletedTasks(op.listId);
@@ -1542,10 +1526,25 @@ async function flushTasksQueue() {
         if (String(payload.taskId || '').startsWith('tmp-')) payload.taskId = '';
         await window.widgetApi?.remindTask(payload);
       }
+      completed.add(localKey);
     }
     syncedState = await window.widgetApi?.syncTasks(S.googleTasks?.activeListId || listId);
-  } catch {}
+  } catch (err) {
+    const errText = String((err && err.message) || err || '');
+    if (/GOOGLE_AUTH_EXPIRED|expired or revoked|invalid_grant/i.test(errText)) authFailed = true;
+  }
+  for (const [key, op] of ops) {
+    if (!completed.has(key) && !pendingTaskOps.has(key)) pendingTaskOps.set(key, op);
+  }
   tasksFlushInFlight = false;
+  if (authFailed) {
+    // Stop retrying until the user reconnects; otherwise a revoked token loops forever.
+    pendingTaskOps.clear();
+    S.googleTasks = { ...(S.googleTasks || {}), connected: true, authExpired: true, error: '' };
+    tasksRenderPending = false;
+    renderTasksDrawer();
+    return;
+  }
   if (pendingTaskOps.size > 0) {
     scheduleTasksSync(600);
   } else {
@@ -1598,10 +1597,10 @@ function renderTasksDrawer() {
       btn.textContent = 'اتصال در تنظیمات';
       btn.addEventListener('click', () => window.widgetApi?.openSettings());
       noticeEl.append(msg, btn);
-    } else if (st.scopeMissing) {
+    } else if (st.scopeMissing || st.authExpired) {
       noticeEl.hidden = false;
       const msg = document.createElement('span');
-      msg.textContent = 'نیاز به مجوز Google Tasks';
+      msg.textContent = st.scopeMissing ? 'نیاز به مجوز Google Tasks' : 'مجوز گوگل منقضی شده است. دوباره متصل شوید.';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tasks-chip primary';
@@ -1626,6 +1625,7 @@ function renderTasksDrawer() {
   if (!st.connected || st.scopeMissing) return;
 
   if (!tasks.length) {
+    if (st.authExpired) return;
     const empty = document.createElement('div');
     empty.className = 'task-empty';
     empty.textContent = 'هنوز تسکی ثبت نشده است.';
@@ -1644,12 +1644,9 @@ function renderTasksDrawer() {
       topLevel.push(t);
     }
   }
-  const ordered = topLevel;
-
-  for (const t of ordered) {
+  for (const t of topLevel) {
     const row = document.createElement('div');
     row.className = 'task-row'
-      + (t.parent ? ' is-subtask' : '')
       + (t.completed ? ' done' : '')
       + (justDoneTaskId === t.id ? ' just-done' : '')
       + (enteringTaskId === t.id ? ' entering' : '');
@@ -2088,12 +2085,6 @@ async function openRemindPopover(taskOrAdd) {
     toggleDrawer();
   });
 
-  // Also allow double-clicking the Gmail bottom bar if it is visible
-  $('sec-gmail')?.addEventListener('dblclick', e => {
-    e.stopPropagation();
-    toggleDrawer();
-  });
-
   // Keep auto-collapse timer alive while interacting inside Tasks drawer
   pTasks.addEventListener('pointerdown', () => bump());
   pTasks.addEventListener('keydown', () => bump());
@@ -2190,6 +2181,7 @@ async function openRemindPopover(taskOrAdd) {
     const input = $('tasksInput');
     const title = String(input?.value || '').trim();
     if (!title) return;
+    if (S.googleTasks?.authExpired) { renderTasksDrawer(); return; }
     const reminderAt = addReminderAt;
     const listId = S.googleTasks?.activeListId || '@default';
     const tmpId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;

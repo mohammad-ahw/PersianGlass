@@ -228,7 +228,7 @@ const poly=(v,o)=>{const q={n:v.map(vid)};if(o)Object.assign(q,o);
   for(let i=0;i<rows.length-1;i++)for(let j=0;j<M;j++)poly([rows[i][j],rows[i][(j+1)%M],rows[i+1][(j+1)%M],rows[i+1][j]],{out:[0,Math.cos((j+.5)/M*Math.PI*2),Math.sin((j+.5)/M*Math.PI*2)]});
   poly(rows[rows.length-1].slice(),{out:[-1,0,0]});
   for(const s of[1,-1]){
-    for(let X=64;X>999;X-=19){const z=s*Math.sqrt(R0*R0-120);poly([[X,-11,z],[X-6,-11,z],[X-6,-5,z],[X,-5,z]],{k:'win',b:7})}
+    for(let X=64;X>-100;X-=19){const z=s*Math.sqrt(R0*R0-120);poly([[X,-11,z],[X-6,-11,z],[X-6,-5,z],[X,-5,z]],{k:'win',b:7})}
     const A=[40,12,32*s],B=[-30,12,32*s],C=[-112,18,205*s],D=[-62,18,205*s];
     poly([A,B,C,D],{w:1});poly([A,B,C,D].map(v=>[v[0],v[1]+3,v[2]]),{w:1});
     poly([[-62,18,205*s],[-112,18,205*s],[-124,-24,210*s],[-86,-24,210*s]],{acc:1});

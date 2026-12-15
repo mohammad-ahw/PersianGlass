@@ -2,7 +2,6 @@
 
 const http = require('http');
 const crypto = require('crypto');
-const tls = require('tls');
 const ICAL = require('ical.js');
 const calendar = require('./calendar');
 
@@ -19,7 +18,15 @@ async function fetchJson(url, options = {}, timeoutMs = 10000) {
     let json = null;
     try { json = JSON.parse(text); } catch {}
     if (!res.ok) {
-      throw new Error(json?.error_description || json?.error?.message || `HTTP ${res.status}`);
+      const errCode = typeof json?.error === 'string' ? json.error : '';
+      const message = json?.error_description || json?.error?.message || `HTTP ${res.status}`;
+      const err = new Error(message);
+      err.status = res.status;
+      err.googleCode = errCode;
+      if (res.status === 401 || errCode === 'invalid_grant' || /expired or revoked|invalid_grant/i.test(message)) {
+        err.code = 'GOOGLE_AUTH_EXPIRED';
+      }
+      throw err;
     }
     return json;
   } finally {
@@ -28,7 +35,7 @@ async function fetchJson(url, options = {}, timeoutMs = 10000) {
 }
 
 /**
- * Starts a local loopback OAuth 2.0 PKCE flow for Gmail + Google Calendar.
+ * Starts a local loopback OAuth 2.0 PKCE flow for Google Calendar + Tasks.
  */
 function startGoogleOAuth(clientId, clientSecret, openExternal) {
   if (typeof clientSecret === 'function') {
@@ -122,7 +129,6 @@ function startGoogleOAuth(clientId, clientSecret, openExternal) {
       authUrl.searchParams.set('redirect_uri', redirectUri);
       authUrl.searchParams.set('response_type', 'code');
       authUrl.searchParams.set('scope', [
-        'https://www.googleapis.com/auth/gmail.readonly',
         'https://www.googleapis.com/auth/calendar.events',
         'https://www.googleapis.com/auth/tasks',
         'https://www.googleapis.com/auth/userinfo.email',
@@ -145,10 +151,24 @@ function startGoogleOAuth(clientId, clientSecret, openExternal) {
   });
 }
 
+function isAuthExpiredError(err) {
+  return err?.code === 'GOOGLE_AUTH_EXPIRED';
+}
+
+function authExpiredError() {
+  const err = new Error('Google token has expired or been revoked (GOOGLE_AUTH_EXPIRED)');
+  err.code = 'GOOGLE_AUTH_EXPIRED';
+  return err;
+}
+
 async function ensureFreshToken(auth) {
-  if (!auth?.accessToken) return null;
-  if (Date.now() < (auth.expiresAt || 0) - 60000) return auth;
-  if (!auth.refreshToken || !auth.clientId) return auth;
+  if (!auth) return null;
+  if (auth.invalid) throw authExpiredError();
+  if (auth.accessToken && Date.now() < (auth.expiresAt || 0) - 60000) return auth;
+  if (!auth.refreshToken || !auth.clientId) {
+    if (!auth.accessToken) return null;
+    throw authExpiredError();
+  }
 
   const body = new URLSearchParams({
     client_id: auth.clientId,
@@ -156,14 +176,21 @@ async function ensureFreshToken(auth) {
     grant_type: 'refresh_token',
   });
   if (auth.clientSecret) body.set('client_secret', auth.clientSecret);
-  const tok = await fetchJson('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  });
+  let tok;
+  try {
+    tok = await fetchJson('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+  } catch (err) {
+    if (isAuthExpiredError(err)) throw authExpiredError();
+    throw err;
+  }
   return {
     ...auth,
     accessToken: tok.access_token,
+    refreshToken: tok.refresh_token || auth.refreshToken,
     expiresAt: Date.now() + (tok.expires_in || 3500) * 1000,
   };
 }
@@ -183,28 +210,11 @@ function getCityDayBoundsUtc(clock) {
 
 async function fetchGoogleOAuthData(auth, now, timeZone = 'Asia/Tehran') {
   const fresh = await ensureFreshToken(auth);
-  if (!fresh?.accessToken) return { auth: fresh, unreadCount: null, latestSubject: '', events: [] };
+  if (!fresh?.accessToken) return { auth: fresh, events: [] };
 
   const headers = { Authorization: `Bearer ${fresh.accessToken}` };
 
-  // 1. Gmail inbox unread count + latest unread subject
-  let unreadCount = null;
-  let latestSubject = '';
-  try {
-    const inbox = await fetchJson('https://gmail.googleapis.com/gmail/v1/users/me/labels/INBOX', { headers });
-    if (typeof inbox?.messagesUnread === 'number') unreadCount = inbox.messagesUnread;
-    if (unreadCount > 0) {
-      const list = await fetchJson('https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=1', { headers });
-      const firstId = list?.messages?.[0]?.id;
-      if (firstId) {
-        const msg = await fetchJson(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${firstId}?format=metadata&metadataHeaders=Subject`, { headers });
-        const subj = (msg?.payload?.headers || []).find(h => h.name?.toLowerCase() === 'subject')?.value;
-        if (subj) latestSubject = subj;
-      }
-    }
-  } catch {}
-
-  // 2. Google Calendar events across a ~90-day window (-32d .. +62d) so the expanded Persian
+  // Google Calendar events across a ~90-day window (-32d .. +62d) so the expanded Persian
   //    calendar grid can show indicators & tooltips for the whole month, while today+tomorrow feed
   //    the widget and upcoming events feed the reminder engine.
   const events = [];
@@ -251,7 +261,7 @@ async function fetchGoogleOAuthData(auth, now, timeZone = 'Asia/Tehran') {
     }
   } catch {}
 
-  return { auth: fresh, unreadCount, latestSubject, events };
+  return { auth: fresh, events };
 }
 
 /**
@@ -394,61 +404,6 @@ async function fetchCalendarIcsEvents(icsUrl, now = new Date(), timeZone = 'Asia
   return parseIcsEventsForDate(text, clock);
 }
 
-/**
- * Lightweight IMAP over TLS check for Gmail unread count using an App Password.
- */
-function fetchGmailImapUnread(email, appPassword) {
-  const user = String(email || '').trim();
-  const pass = String(appPassword || '').replace(/\s+/g, '');
-  if (!user || !pass) return Promise.resolve(null);
-
-  return new Promise((resolve, reject) => {
-    const sock = tls.connect(993, 'imap.gmail.com', { servername: 'imap.gmail.com' });
-    sock.setTimeout(9000);
-    let buf = '';
-    let stage = 0;
-    let unseen = null;
-    let done = false;
-
-    const finish = (err, val) => {
-      if (done) return;
-      done = true;
-      sock.destroy();
-      if (err) reject(err);
-      else resolve(val);
-    };
-
-    const quote = s => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-
-    sock.on('data', chunk => {
-      buf += chunk.toString('utf8');
-      const lines = buf.split('\r\n');
-      buf = lines.pop() || '';
-      for (const line of lines) {
-        if (stage === 0 && line.startsWith('* OK')) {
-          stage = 1;
-          sock.write(`A1 LOGIN ${quote(user)} ${quote(pass)}\r\n`);
-        } else if (stage === 1 && line.startsWith('A1 ')) {
-          if (!line.startsWith('A1 OK')) return finish(new Error('ایمیل یا App Password نادرست است.'));
-          stage = 2;
-          sock.write('A2 STATUS INBOX (UNSEEN)\r\n');
-        } else if (stage === 2) {
-          const m = line.match(/UNSEEN\s+(\d+)/i);
-          if (m) unseen = parseInt(m[1], 10);
-          if (line.startsWith('A2 ')) {
-            stage = 3;
-            sock.write('A3 LOGOUT\r\n');
-            return finish(null, unseen);
-          }
-        }
-      }
-    });
-
-    sock.on('timeout', () => finish(new Error('پاسخی از جیمیل دریافت نشد.')));
-    sock.on('error', err => finish(err));
-  });
-}
-
 // ---- Google Tasks + Subtasks + Calendar Reminder ----
 
 function isInsufficientScopeError(err) {
@@ -512,6 +467,7 @@ async function fetchGoogleTasksData(auth, preferredListId = '') {
     });
     return { auth: fresh, lists, tasks, activeListId, scopeMissing: false };
   } catch (err) {
+    if (isAuthExpiredError(err)) throw err;
     if (isInsufficientScopeError(err)) {
       return { auth: fresh, lists: [], tasks: [], activeListId: '@default', scopeMissing: true };
     }
@@ -780,10 +736,10 @@ async function deleteGoogleTaskTree(auth, listId = '@default', taskId) {
 
 module.exports = {
   startGoogleOAuth,
+  isAuthExpiredError,
   fetchGoogleOAuthData,
   parseIcsEventsForDate,
   fetchCalendarIcsEvents,
-  fetchGmailImapUnread,
   fetchGoogleTasksData,
   createGoogleTask,
   updateGoogleTask,

@@ -17,7 +17,6 @@ const {
 } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
 const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 
@@ -103,6 +102,13 @@ function azanColorFor(key) {
   return AZAN_COLORS[key] || '#ff8a4c';
 }
 
+/** Whether the Azan sequence may play for a prayer (صبح / ظهر / مغرب). */
+function azanPrayerEnabled(key) {
+  const map = settings && settings.azanPrayers;
+  if (!map || typeof map !== 'object') return true;
+  return map[key] !== false;
+}
+
 /**
  * Developer-mode weather scenes. Only the raw reading the renderer derives its visuals from is
  * swapped, so every effect (sky, particles, icon, label) follows the real pipeline.
@@ -128,14 +134,15 @@ function getShadowPad() {
 
 let mainWin = null;
 let settingsWin = null;
+let wizardWin = null;
 let menuWin = null;
 let pulseWins = [];
 let tray = null;
 let settings = null;
 let cachedWeather = null;
 let weatherRefresher = null;
-let googleState = { events: [], allEvents: [], unreadCount: null, latestSubject: '' };
-let googleTasksState = { connected: false, scopeMissing: false, lists: [], activeListId: '@default', tasks: [], error: '' };
+let googleState = { events: [], allEvents: [] };
+let googleTasksState = { connected: false, scopeMissing: false, authExpired: false, lists: [], activeListId: '@default', tasks: [], error: '' };
 // Events for the reminder window (today + next days), separate from the today-only widget list.
 let googleReminderEvents = [];
 let calendarReminderState = null;
@@ -158,6 +165,8 @@ let weatherIntervalId = null;
 let minuteAlignTimer = null;
 let previewActive = false;
 let previewDims = null;
+// Values in memory before a live preview started; restored when a drag never commits.
+let previewSnapshot = null;
 let previewIdleTimer = null;
 let previewResizeTimer = null;
 let lastRecoveryAt = 0;
@@ -420,6 +429,32 @@ function getLoginItemOpenAtLogin() {
   }
 }
 
+/**
+ * First-run wizard bookkeeping. The wizard opens once on a fresh install; closing it any way
+ * (finish or skip) drops the marker file so it never opens again. A user who already has a
+ * settings.json from an older build is marked as done without seeing the wizard.
+ */
+function onboardingMarkerPath() {
+  return path.join(app.getPath('userData'), 'onboarding.json');
+}
+
+function markOnboardingDone() {
+  try {
+    const file = onboardingMarkerPath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ version: 1, doneAt: new Date().toISOString() }), 'utf8');
+  } catch {}
+}
+
+function shouldShowOnboarding() {
+  if (fs.existsSync(onboardingMarkerPath())) return false;
+  if (fs.existsSync(getDataPaths().settingsFile)) {
+    markOnboardingDone();
+    return false;
+  }
+  return true;
+}
+
 /** Every key comes from src/settings-schema.js; only process state is added here. */
 function getDefaultSettings() {
   return {
@@ -540,16 +575,16 @@ function getPublicSettings() {
   }
   // Secrets are write-only: the settings page learns whether one is stored, never its value.
   const {
-    googleClientSecretEnc, googleOAuthEnc, googleIcsUrlEnc, gmailAppPasswordEnc,
+    googleClientSecretEnc, googleOAuthEnc, googleIcsUrlEnc,
     ...publicSettings
   } = settings;
   return {
     ...publicSettings,
+    googleAuthExpired: Boolean(getGoogleAuth()?.invalid),
     safeStorageAvailable: safeStorage.isEncryptionAvailable(),
     secretFlags: {
       googleClientSecret: Boolean(googleClientSecretEnc),
       googleIcsUrl: Boolean(googleIcsUrlEnc),
-      gmailAppPassword: Boolean(gmailAppPasswordEnc),
     },
     googleOAuthEmail: oauthEmail,
     offsetSobh: settings.azanOffsets.sobh,
@@ -809,8 +844,6 @@ function buildStatePayload(now = new Date()) {
     ...buildWallpaperPayload(),
     windowsAccent: getWindowsAccentInfo(),
     googleEvents: buildWidgetGoogleEvents(googleState.allEvents, googleState.events, clock, now.getTime()),
-    googleUnreadCount: googleState.unreadCount,
-    googleLatestSubject: googleState.latestSubject,
     googleTasks: {
       ...googleTasksState,
       connected: Boolean(settings?.googleOAuthEnc),
@@ -1372,6 +1405,29 @@ function saveGoogleAuth(auth) {
   }
 }
 
+function isGoogleAuthExpired(err) {
+  return Boolean(googleSync.isAuthExpiredError?.(err) || err?.code === 'GOOGLE_AUTH_EXPIRED');
+}
+
+/** Keeps the connected email/client but marks the revoked refresh token so we stop retrying. */
+function markGoogleAuthExpired(auth) {
+  if (!auth || auth.invalid) return;
+  saveGoogleAuth({ ...auth, accessToken: '', expiresAt: 0, invalid: true });
+}
+
+function setGoogleAuthExpiredState(base) {
+  googleTasksState = {
+    ...(base || googleTasksState),
+    connected: true,
+    scopeMissing: false,
+    authExpired: true,
+    error: '',
+  };
+  saveGoogleTasksCache(googleTasksState);
+  pushState();
+  return googleTasksState;
+}
+
 function getGoogleTasksCachePath() {
   return path.join(app.getPath('userData'), 'google-tasks-cache.json');
 }
@@ -1383,6 +1439,7 @@ function loadGoogleTasksCache() {
       return {
         connected: Boolean(settings?.googleOAuthEnc),
         scopeMissing: Boolean(parsed.scopeMissing),
+        authExpired: Boolean(getGoogleAuth()?.invalid),
         lists: Array.isArray(parsed.lists) ? parsed.lists : [],
         activeListId: String(parsed.activeListId || '@default'),
         tasks: mergeTaskLocalMeta(parsed.tasks),
@@ -1390,12 +1447,13 @@ function loadGoogleTasksCache() {
       };
     }
   } catch {}
-  return { connected: Boolean(settings?.googleOAuthEnc), scopeMissing: false, lists: [], activeListId: '@default', tasks: [], error: '' };
+  return { connected: Boolean(settings?.googleOAuthEnc), scopeMissing: false, authExpired: Boolean(getGoogleAuth()?.invalid), lists: [], activeListId: '@default', tasks: [], error: '' };
 }
 function saveGoogleTasksCache(state) {
   try {
     fs.writeFileSync(getGoogleTasksCachePath(), JSON.stringify({
       scopeMissing: Boolean(state?.scopeMissing),
+      authExpired: Boolean(state?.authExpired),
       lists: Array.isArray(state?.lists) ? state.lists : [],
       activeListId: String(state?.activeListId || '@default'),
       tasks: Array.isArray(state?.tasks) ? state.tasks : [],
@@ -1406,10 +1464,13 @@ function saveGoogleTasksCache(state) {
 async function syncGoogleTasks(preferredListId) {
   const auth = getGoogleAuth();
   if (!auth) {
-    googleTasksState = { connected: false, scopeMissing: false, lists: [], activeListId: '@default', tasks: [], error: '' };
+    googleTasksState = { connected: false, scopeMissing: false, authExpired: false, lists: [], activeListId: '@default', tasks: [], error: '' };
     saveGoogleTasksCache(googleTasksState);
     pushState();
     return googleTasksState;
+  }
+  if (auth.invalid) {
+    return setGoogleAuthExpiredState();
   }
   try {
     const listId = preferredListId || googleTasksState.activeListId || '@default';
@@ -1418,6 +1479,7 @@ async function syncGoogleTasks(preferredListId) {
     googleTasksState = {
       connected: true,
       scopeMissing: Boolean(res.scopeMissing),
+      authExpired: false,
       lists: res.lists || [],
       activeListId: res.activeListId || '@default',
       tasks: mergeTaskLocalMeta(res.tasks || []),
@@ -1425,6 +1487,10 @@ async function syncGoogleTasks(preferredListId) {
     };
     saveGoogleTasksCache(googleTasksState);
   } catch (e) {
+    if (isGoogleAuthExpired(e)) {
+      markGoogleAuthExpired(auth);
+      return setGoogleAuthExpiredState();
+    }
     googleTasksState = {
       ...googleTasksState,
       connected: true,
@@ -1439,40 +1505,44 @@ async function syncGoogleServices() {
   const clock = getCityClock(new Date());
   let events = [];
   let allEvents = [];
-  let unreadCount = null;
-  let latestSubject = '';
   let usedOAuthCalendar = false;
   let reminderEvents = null;
   const summaryParts = [];
 
   const auth = getGoogleAuth();
   if (auth) {
-    try {
-      const res = await googleSync.fetchGoogleOAuthData(auth, new Date(), clock.timeZone);
-      if (res.auth) saveGoogleAuth(res.auth);
-      if (typeof res.unreadCount === 'number') {
-        unreadCount = res.unreadCount;
-        latestSubject = res.latestSubject || '';
-        summaryParts.push(`جیمیل: ${unreadCount} خوانده‌نشده`);
+    if (auth.invalid) {
+      setGoogleAuthExpiredState();
+      summaryParts.push('اتصال گوگل منقضی شده است؛ دوباره وصل کنید.');
+    } else {
+      try {
+        const res = await googleSync.fetchGoogleOAuthData(auth, new Date(), clock.timeZone);
+        if (res.auth) saveGoogleAuth(res.auth);
+        usedOAuthCalendar = true;
+        if (Array.isArray(res.events)) {
+          allEvents = res.events;
+          reminderEvents = res.events;
+          const todays = res.events.filter(ev => ev.startDate === clock.isoDate);
+          events.push(...todays.map(ev => ({ title: ev.title, time: ev.time })));
+          summaryParts.push(`تقویم: ${todays.length} رویداد`);
+        }
+        await syncGoogleTasks();
+        if (!googleTasksState.scopeMissing && !googleTasksState.authExpired) {
+          const activeCount = (googleTasksState.tasks || []).filter(t => !t.completed).length;
+          summaryParts.push(`تسک: ${activeCount} فعال`);
+        }
+      } catch (e) {
+        if (isGoogleAuthExpired(e)) {
+          markGoogleAuthExpired(auth);
+          setGoogleAuthExpiredState();
+          summaryParts.push('اتصال گوگل منقضی شده است؛ دوباره وصل کنید.');
+        } else {
+          summaryParts.push(`خطای OAuth: ${e.message}`);
+        }
       }
-      usedOAuthCalendar = true;
-      if (Array.isArray(res.events)) {
-        allEvents = res.events;
-        reminderEvents = res.events;
-        const todays = res.events.filter(ev => ev.startDate === clock.isoDate);
-        events.push(...todays.map(ev => ({ title: ev.title, time: ev.time })));
-        summaryParts.push(`تقویم: ${todays.length} رویداد`);
-      }
-      await syncGoogleTasks();
-      if (!googleTasksState.scopeMissing) {
-        const activeCount = (googleTasksState.tasks || []).filter(t => !t.completed).length;
-        summaryParts.push(`تسک: ${activeCount} فعال`);
-      }
-    } catch (e) {
-      summaryParts.push(`خطای OAuth: ${e.message}`);
     }
   } else {
-    googleTasksState = { connected: false, scopeMissing: false, lists: [], activeListId: '@default', tasks: [], error: '' };
+    googleTasksState = { connected: false, scopeMissing: false, authExpired: false, lists: [], activeListId: '@default', tasks: [], error: '' };
   }
 
   // Prefer official Google Calendar API when OAuth is connected
@@ -1487,20 +1557,7 @@ async function syncGoogleServices() {
     }
   }
 
-  const appPass = decryptSecret(settings.gmailAppPasswordEnc);
-  if (unreadCount === null && settings.gmailAddress && appPass) {
-    try {
-      const cnt = await googleSync.fetchGmailImapUnread(settings.gmailAddress, appPass);
-      if (typeof cnt === 'number') {
-        unreadCount = cnt;
-        summaryParts.push(`جیمیل IMAP: ${cnt} خوانده‌نشده`);
-      }
-    } catch (e) {
-      summaryParts.push(`خطای IMAP: ${e.message}`);
-    }
-  }
-
-  googleState = { events, allEvents, unreadCount, latestSubject };
+  googleState = { events, allEvents };
   googleReminderEvents = reminderEvents || [];
   checkCalendarReminders(new Date());
   pushState();
@@ -1695,44 +1752,19 @@ async function showCustomMenu() {
 function handleMenuAction(id) {
   clearTimeout(menuBlurTimer);
   closeMenuWindow();
-  if (id === 'toggle') toggleVisibility();
-  else if (id === 'settings') openSettingsWindow();
+  if (id === 'settings') openSettingsWindow();
   else if (id === 'refresh') { refreshWeather(); syncGoogleServices(); }
-  else if (id === 'z-desktop') applyZOrderMode('desktop');
-  else if (id === 'z-topmost') applyZOrderMode('topmost');
-  else if (id === 'lock') {
-    settings.lockPosition = !settings.lockPosition;
-    saveSettings();
-    if (settings.lockPosition) reanchorWindow();
-  } else if (id === 'autostart') {
+  else if (id === 'autostart') {
     settings.startWithWindows = !settings.startWithWindows;
     applyLoginItem(settings.startWithWindows);
     saveSettings();
-  } else if (id === 'reset-pos') resetPosition();
-  else if (id === 'quit') { isQuitting = true; app.quit(); }
+  } else if (id === 'quit') { isQuitting = true; app.quit(); }
 }
 
 function resetPosition() {
   settings.lockPosition = true;
   saveSettings();
   reanchorWindow();
-}
-
-function toggleVisibility() {
-  if (!mainWin || mainWin.isDestroyed()) return;
-  if (mainWin.isVisible() && !userHidden) {
-    userHidden = true;
-    mainWin.hide();
-    mainWin.webContents.send('widget:paused', true);
-  } else {
-    userHidden = false;
-    mainWin.showInactive();
-    winGlass.applyWidgetWindowFlags(mainWin);
-    applyZOrderMode(settings.zOrderMode);
-    applyWindowGlass();
-    mainWin.webContents.send('widget:paused', false);
-    pushState();
-  }
 }
 
 function openSettingsWindow() {
@@ -1803,6 +1835,70 @@ function openSettingsWindow() {
   settingsWin.once('ready-to-show', revealSettings);
   setTimeout(revealSettings, 400);
   settingsWin.on('closed', () => { settingsWin = null; });
+}
+
+function openWizardWindow() {
+  if (wizardWin && !wizardWin.isDestroyed()) {
+    wizardWin.show();
+    wizardWin.moveTop();
+    wizardWin.focus();
+    return;
+  }
+  let shown = false;
+  wizardWin = new BrowserWindow({
+    width: 640,
+    height: 600,
+    useContentSize: true,
+    transparent: false,
+    frame: false,
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    skipTaskbar: false,
+    alwaysOnTop: true,
+    icon: getWindowIcon(),
+    show: false,
+    backgroundColor: '#00000000',
+    backgroundMaterial: 'mica',
+    webPreferences: {
+      preload: path.join(__dirname, 'wizard-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  if (process.platform === 'win32' && typeof wizardWin.setAppDetails === 'function') {
+    try {
+      const iconPath = getWindowIconPath();
+      const relaunchCmd = app.isPackaged ? `"${launcherExePath()}"` : `"${process.execPath}" "${app.getAppPath()}"`;
+      wizardWin.setAppDetails({
+        appId: APP_USER_MODEL_ID,
+        appIconPath: iconPath,
+        appIconIndex: 0,
+        relaunchCommand: relaunchCmd,
+        relaunchDisplayName: APP_DISPLAY_NAME,
+      });
+    } catch {}
+  }
+  const revealWizard = () => {
+    if (shown || !wizardWin || wizardWin.isDestroyed()) return;
+    shown = true;
+    const accent = getWindowsAccentInfo();
+    winGlass.applyNativeGlass(wizardWin, { mode: 'acrylic', cornerMode: 'round', tone: 'neutral', accentBgr: accent.accentBgr, useSystemMaterial: true });
+    try {
+      wizardWin.setIcon(getWindowIcon());
+    } catch {}
+    wizardWin.show();
+    wizardWin.moveTop();
+    wizardWin.focus();
+  };
+  wizardWin.loadFile(path.join(__dirname, 'src', 'wizard.html'));
+  wizardWin.once('ready-to-show', revealWizard);
+  setTimeout(revealWizard, 400);
+  wizardWin.on('closed', () => {
+    wizardWin = null;
+    markOnboardingDone();
+  });
 }
 
 async function createMainWindow() {
@@ -1879,7 +1975,6 @@ async function createMainWindow() {
   // tint until the widget is clicked again) and occasionally right after it is revealed, so the
   // material is re-applied on those transitions.
   win.on('show', () => applyWindowGlass());
-  win.on('blur', () => applyWindowGlass());
 
   win.on('focus', () => {
     applyWindowGlass();
@@ -1889,6 +1984,7 @@ async function createMainWindow() {
   });
 
   win.on('blur', () => {
+    applyWindowGlass();
     if (mainWin === win && settings.zOrderMode !== 'topmost' && !azanElevated) {
       winGlass.sendToDesktopBottom(win);
     }
@@ -2617,6 +2713,11 @@ function checkAzanNotifications(now = new Date()) {
     const ak = `${st.key}_${clock.isoDate}`;
     if (match && ak !== lastAzanNotifiedKey) {
       lastAzanNotifiedKey = ak;
+      // A prayer the user turned off is consumed silently: no widget look, pulse or toast.
+      if (!azanPrayerEnabled(st.key)) {
+        azanLog(`sequence skipped: ${st.key} is turned off`);
+        return;
+      }
       // Do not trigger if app booted or woke up >60 seconds after t0
       const lateSec = sec - match[2] * 60;
       if (lateSec <= 60) {
@@ -2638,7 +2739,7 @@ function checkAzanNotifications(now = new Date()) {
     : az.tomorrowSobh + 1440;
   const rem = LOGIC.remainMin(targetMin, sec);
 
-  if (rem > 0 && rem <= LOGIC.AZAN_SEQ.preMin && settings.notifyBeforeAzan) {
+  if (rem > 0 && rem <= LOGIC.AZAN_SEQ.preMin && settings.notifyBeforeAzan && azanPrayerEnabled(st.key)) {
     const nk = `${st.key}_${clock.isoDate}`;
     if (nk !== lastPreAzanNotifiedKey) {
       // Mark it only when the reminder is actually on: with the switch off the window used to be
@@ -2728,6 +2829,10 @@ app.whenReady().then(async () => {
   });
   tray.on('double-click', () => openSettingsWindow());
   tray.on('right-click', () => showCustomMenu());
+
+  if (shouldShowOnboarding()) {
+    setTimeout(() => openWizardWindow(), 500);
+  }
 
   const notifyAccentIfChanged = () => {
     lastWallSampleKey = '';
@@ -2949,7 +3054,7 @@ function sanitizeSettingsPatch(raw, current = settings) {
 }
 
 ipcMain.handle('settings:get', e => {
-  if (!isTrustedSender(e, ['settings.html'])) return null;
+  if (!isTrustedSender(e, ['settings.html', 'wizard.html'])) return null;
   return getPublicSettings();
 });
 
@@ -3107,27 +3212,33 @@ ipcMain.handle('settings:preview', (e, rawPatch) => {
   if (typeof patch.tempBoxStyle === 'string') {
     settings.showTempBox = patch.tempBoxStyle !== 'none';
   }
+  if (!previewSnapshot) previewSnapshot = { ...settings };
   Object.assign(settings, patch);
   previewActive = true;
   clearTimeout(previewIdleTimer);
-  previewIdleTimer = setTimeout(() => { previewActive = false; }, 700);
+  previewIdleTimer = setTimeout(() => {
+    previewActive = false;
+    // A drag that never sends its change event must not stay in memory: the next save
+    // (window move, any toggle) would otherwise write the previewed value to disk.
+    if (previewSnapshot) {
+      settings = previewSnapshot;
+      previewSnapshot = null;
+      pushState();
+    }
+  }, 700);
   applyWindowGlass();
   pushState();
   return { ok: true, seq };
 });
 
 ipcMain.handle('settings:update', async (e, rawPatch) => {
-  if (!isTrustedSender(e, ['settings.html'])) return null;
+  if (!isTrustedSender(e, ['settings.html', 'wizard.html'])) return null;
   const patch = sanitizeSettingsPatch(rawPatch);
 
   const cityChanged = (patch.cityName && patch.cityName !== settings.cityName)
     || (typeof patch.latitude === 'number' && Math.abs(patch.latitude - settings.latitude) > 0.001);
   const refreshChanged = typeof patch.refreshMinutes === 'number' && patch.refreshMinutes !== settings.refreshMinutes;
 
-  if (typeof patch.gmailAppPassword === 'string') {
-    settings.gmailAppPasswordEnc = encryptSecret(patch.gmailAppPassword);
-    delete patch.gmailAppPassword;
-  }
   if (typeof patch.googleClientSecret === 'string') {
     settings.googleClientSecretEnc = encryptSecret(patch.googleClientSecret);
     delete patch.googleClientSecret;
@@ -3153,6 +3264,7 @@ ipcMain.handle('settings:update', async (e, rawPatch) => {
   }
   previewActive = false;
   previewDims = null;
+  previewSnapshot = null;
   clearTimeout(previewIdleTimer);
   clearTimeout(previewResizeTimer);
   Object.assign(settings, patch);
@@ -3178,10 +3290,11 @@ ipcMain.handle('settings:update', async (e, rawPatch) => {
 
 ipcMain.handle('settings:reset', async e => {
   if (!isTrustedSender(e, ['settings.html'])) return null;
+  previewSnapshot = null;
   settings = getDefaultSettings();
   cachedAzan.cacheKey = '';
-  googleState = { events: [], allEvents: [], unreadCount: null, latestSubject: '' };
-  googleTasksState = { connected: false, scopeMissing: false, lists: [], activeListId: '@default', tasks: [], error: '' };
+  googleState = { events: [], allEvents: [] };
+  googleTasksState = { connected: false, scopeMissing: false, authExpired: false, lists: [], activeListId: '@default', tasks: [], error: '' };
   googleReminderEvents = [];
   applyLoginItem(false);
   saveSettings();
@@ -3205,9 +3318,12 @@ ipcMain.handle('settings:export', async e => {
   const safeCopy = { ...settings };
   delete safeCopy.googleOAuthEnc;
   delete safeCopy.googleClientSecretEnc;
-  delete safeCopy.gmailAppPasswordEnc;
   delete safeCopy.googleIcsUrlEnc;
-  fs.writeFileSync(res.filePath, JSON.stringify(safeCopy, null, 2), 'utf8');
+  try {
+    fs.writeFileSync(res.filePath, JSON.stringify(safeCopy, null, 2), 'utf8');
+  } catch (error) {
+    return { ok: false, error: (error && error.message) || 'نوشتن فایل پشتیبان ناموفق بود.' };
+  }
   return { ok: true, path: res.filePath };
 });
 
@@ -3219,7 +3335,16 @@ ipcMain.handle('settings:import', async e => {
     filters: [{ name: 'JSON', extensions: ['json'] }],
   });
   if (res.canceled || !res.filePaths?.[0]) return { ok: false };
-  const raw = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8'));
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8'));
+  } catch (error) {
+    return { ok: false, error: 'فایل پشتیبان معتبر نیست (JSON خراب یا خوانده نشد).' };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'فایل پشتیبان ساختار درستی ندارد.' };
+  }
+  previewSnapshot = null;
   // A backup may come from an older schema: run the same pure migration a normal load uses.
   const imported = settingsSchema.sanitizePatch(settingsSchema.migrateSettings(raw, getDefaultSettings()), settings);
   Object.assign(settings, imported, { schemaVersion: settingsSchema.SCHEMA_VERSION });
@@ -3251,7 +3376,7 @@ ipcMain.handle('work:session', e => {
 ipcMain.on('settings:reset-pos', e => { if (isTrustedSender(e, ['settings.html'])) resetPosition(); });
 ipcMain.on('settings:open-dir', e => { if (isTrustedSender(e, ['settings.html'])) shell.openPath(app.getPath('userData')); });
 ipcMain.on('system:open-url', (e, url) => {
-  if (!isTrustedSender(e, ['settings.html'])) return;
+  if (!isTrustedSender(e, ['settings.html', 'wizard.html'])) return;
   if (typeof url === 'string' && /^https:\/\//i.test(url)) shell.openExternal(url);
 });
 ipcMain.on('settings:close', e => {
@@ -3259,10 +3384,22 @@ ipcMain.on('settings:close', e => {
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.close();
 });
 
-ipcMain.handle('city:presets', e => isTrustedSender(e, ['settings.html']) ? weather.PRESET_CITIES : []);
+// First-run wizard: settings are applied through settings:update, then the window closes.
+ipcMain.handle('wizard:complete', e => {
+  if (!isTrustedSender(e, ['wizard.html'])) return { ok: false };
+  markOnboardingDone();
+  if (wizardWin && !wizardWin.isDestroyed()) wizardWin.close();
+  return { ok: true };
+});
+ipcMain.on('wizard:close', e => {
+  if (!isTrustedSender(e, ['wizard.html'])) return;
+  if (wizardWin && !wizardWin.isDestroyed()) wizardWin.close();
+});
+
+ipcMain.handle('city:presets', e => isTrustedSender(e, ['settings.html', 'wizard.html']) ? weather.PRESET_CITIES : []);
 ipcMain.handle('system:fonts', e => isTrustedSender(e, ['settings.html']) ? winGlass.getInstalledWindowsFonts() : []);
-ipcMain.handle('city:search', (e, q) => isTrustedSender(e, ['settings.html']) && typeof q === 'string' ? weather.searchCities(q) : []);
-ipcMain.handle('city:detect-ip', e => isTrustedSender(e, ['settings.html']) ? weather.detectCityByIp() : null);
+ipcMain.handle('city:search', (e, q) => isTrustedSender(e, ['settings.html', 'wizard.html']) && typeof q === 'string' ? weather.searchCities(q) : []);
+ipcMain.handle('city:detect-ip', e => isTrustedSender(e, ['settings.html', 'wizard.html']) ? weather.detectCityByIp() : null);
 
 // ---- Developer mode (settings page) ----
 ipcMain.handle('dev:azan-test', (e, requestedKey) => {
@@ -3388,7 +3525,7 @@ ipcMain.on('settings:open-logs', e => {
 
 // Google OAuth & Sync IPC
 ipcMain.handle('google:oauth-start', async (e, arg) => {
-  if (!isTrustedSender(e, ['settings.html'])) throw new Error('Unauthorized IPC sender');
+  if (!isTrustedSender(e, ['settings.html', 'wizard.html'])) throw new Error('Unauthorized IPC sender');
   const clientId = typeof arg === 'string' ? arg : (arg?.clientId || '');
   const typedSecret = typeof arg === 'object' ? String(arg?.clientSecret || '').trim() : '';
   settings.googleClientId = String(clientId || '').trim();

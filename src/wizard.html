@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:;">
+<title>راه‌اندازی ویجت</title>
+<link rel="stylesheet" href="./wizard.css">
+</head>
+<body>
+<div class="shell">
+ <div class="topbar">
+  <div class="brand"><span class="brand-dot"></span><h1>راه‌اندازی ویجت</h1></div>
+  <button class="close" id="skipBtn" title="رد کردن و بستن">×</button>
+ </div>
+ <div class="progress"><span id="progressFill"></span></div>
+
+ <div class="body">
+  <!-- STEP 0: welcome -->
+  <section class="step active" data-step="0">
+   <div class="hero">
+    <div class="hero-icon"><img src="../assets/icon.png" alt=""></div>
+    <h2>به Persian Glass Widget خوش آمدید</h2>
+    <p class="lead">چند سؤال کوتاه می‌پرسیم تا ویجت را همان‌طور که می‌خواهید تنظیم کنیم. هر کدام را نخواستید رد کنید؛ بعداً هم از تنظیمات قابل تغییر است.</p>
+   </div>
+   <div class="feature-grid">
+    <div class="feature">
+     <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>
+     <b>تقویم شمسی</b><small>تعطیلات و مناسبت‌ها</small>
+    </div>
+    <div class="feature">
+     <svg viewBox="0 0 24 24"><path d="M7 17a4 4 0 01-.5-8 5.5 5.5 0 0110.6 1.5A3.5 3.5 0 0117 17z"/></svg>
+     <b>آب‌وهوا</b><small>دما، پیش‌بینی و هوا</small>
+    </div>
+    <div class="feature">
+     <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0"/></svg>
+     <b>اذان و ساعت کاری</b><small>یادآور، پالس و شمارنده کار</small>
+    </div>
+    <div class="feature">
+     <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 018-8m8 8a8 8 0 01-8 8M9 15l-2 2 2 2"/></svg>
+     <b>تقویم و تسک گوگل</b><small>اتصال اختیاری</small>
+    </div>
+   </div>
+  </section>
+
+  <!-- STEP 1: azan -->
+  <section class="step" data-step="1">
+   <div class="q-head">
+    <h2>اذان می‌خواهید؟</h2>
+    <p class="lead">اوقات شرعی و یادآور اذان روی ویجت نمایش داده شود.</p>
+   </div>
+   <div class="choice" id="azanChoice">
+    <button data-val="on">بله، می‌خواهم</button>
+    <button data-val="off">نه، لازم ندارم</button>
+   </div>
+
+   <div class="panel" id="azanPanel">
+    <div class="sec">
+     <div class="sec-head"><span class="sec-title">شهر</span><span class="pill" id="cityChosen">تهران</span></div>
+     <div class="search-row">
+      <input type="text" id="citySearch" placeholder="نام شهر را تایپ کنید..." autocomplete="off">
+      <button class="btn" id="cityDetectBtn">موقعیت من</button>
+     </div>
+     <div class="results" id="cityResults"></div>
+    </div>
+
+    <div class="sec">
+     <div class="field-row">
+      <div class="lbl">روش محاسبه</div>
+      <select id="azanMethod">
+       <option value="tehran">دانشگاه تهران</option>
+       <option value="jafari">جعفری</option>
+       <option value="makkah">ام‌القری مکه</option>
+       <option value="mwl">اتحادیه جهانی (MWL)</option>
+      </select>
+     </div>
+     <div class="field-col">
+      <div class="lbl">برای کدام اذان‌ها پخش شود؟</div>
+      <div class="prayer-grid">
+       <label class="prayer-cell"><input type="checkbox" id="praySobh"><span>صبح</span></label>
+       <label class="prayer-cell"><input type="checkbox" id="prayZuhr"><span>ظهر</span></label>
+       <label class="prayer-cell"><input type="checkbox" id="prayMaghrib"><span>مغرب</span></label>
+      </div>
+     </div>
+    </div>
+
+    <div class="sec">
+     <div class="sec-title">وقت اذان چه اتفاقی بیفتد؟</div>
+     <div class="toggle-grid">
+      <label class="tog-cell"><span>اعلان ویندوز</span><span class="switch"><input type="checkbox" id="notifyAzanEnabled"><span class="slider"></span></span></label>
+      <label class="tog-cell"><span>پالس تمام‌صفحه</span><span class="switch"><input type="checkbox" id="azanScreenPulse"><span class="slider"></span></span></label>
+      <label class="tog-cell"><span>یادآور ۱۰ دقیقه قبل</span><span class="switch"><input type="checkbox" id="notifyBeforeAzan"><span class="slider"></span></span></label>
+     </div>
+    </div>
+   </div>
+
+   <p class="hint is-hidden" id="azanOffNote">بخش اذان خاموش می‌ماند. هر وقت خواستید از تنظیمات روشنش کنید.</p>
+  </section>
+
+  <!-- STEP 2: work -->
+  <section class="step" data-step="2">
+   <div class="q-head">
+    <h2>ساعت کاری را حساب کنم؟</h2>
+    <p class="lead">شمارنده «چقدر مانده تا پایان کار» و یادآور پایان ساعت کاری نمایش داده شود.</p>
+   </div>
+   <div class="choice" id="workChoice">
+    <button data-val="on">بله، حساب کن</button>
+    <button data-val="off">نه، لازم ندارم</button>
+   </div>
+
+   <div class="panel" id="workPanel">
+    <div class="sec">
+     <div class="field-col">
+      <div class="lbl">شروع کار از کجا حساب شود؟</div>
+      <div class="seg" id="workModeSeg">
+       <button data-val="auto">خودکار</button>
+       <button data-val="manual">دستی</button>
+      </div>
+      <p class="hint" id="workModeHint"></p>
+     </div>
+     <div class="field-row is-hidden" id="workManualRow">
+      <div class="lbl">ساعت شروع کار</div>
+      <input type="time" id="workStartTime" value="07:00">
+     </div>
+     <p class="hint">پایان کار همیشه ۹ ساعت بعد از شروع است.</p>
+    </div>
+
+    <div class="sec">
+     <div class="field-row">
+      <div class="lbl">تعطیلات آخر هفته</div>
+      <div class="seg" id="weekendSeg">
+       <button data-val="thufri">پنجشنبه و جمعه</button>
+       <button data-val="fri">فقط جمعه</button>
+      </div>
+     </div>
+     <div class="toggle-grid">
+      <label class="tog-cell"><span>یادآوری ۵ دقیقه قبل از پایان کار</span><span class="switch"><input type="checkbox" id="notifyWorkEndEnabled"><span class="slider"></span></span></label>
+     </div>
+    </div>
+   </div>
+
+   <p class="hint is-hidden" id="workOffNote">شمارنده ساعت کاری خاموش می‌ماند. هر وقت خواستید از تنظیمات روشنش کنید.</p>
+  </section>
+
+  <!-- STEP 3: google -->
+  <section class="step" data-step="3">
+   <div class="q-head">
+    <h2>تقویم و تسک‌های گوگل را وصل می‌کنید؟</h2>
+    <p class="lead">رویدادهای Google Calendar و کارهای Google Tasks کنار ویجت نمایش داده شوند.</p>
+   </div>
+   <div class="choice" id="googleChoice">
+    <button data-val="on">بله، وصل می‌کنم</button>
+    <button data-val="off">نه، فعلاً نه</button>
+   </div>
+
+   <div class="panel" id="googlePanel">
+    <div class="sec">
+     <div class="field-col">
+      <div class="lbl">Client ID</div>
+      <input type="text" id="googleClientId" placeholder="Google OAuth Client ID (Desktop App)..." autocomplete="off">
+     </div>
+     <div class="field-col">
+      <div class="lbl">Client Secret</div>
+      <input type="password" id="googleClientSecret" placeholder="Google Client Secret..." autocomplete="off">
+     </div>
+     <div class="btn-row">
+      <button class="btn primary" id="googleConnectBtn">اتصال به گوگل</button>
+      <button class="btn" id="googleCloudBtn">ساخت کلید رایگان</button>
+      <span class="status" id="googleStatus"></span>
+     </div>
+     <p class="hint">برای اتصال، در مرورگر وارد حساب گوگل خود می‌شوید. اگر الان وصل نکنید، بعداً از تنظیمات ← اتصال‌ها هم می‌توانید.</p>
+    </div>
+   </div>
+
+   <p class="hint is-hidden" id="googleOffNote">بدون حساب گوگل ادامه می‌دهیم. بعداً از تنظیمات هم می‌توانید وصل کنید.</p>
+  </section>
+
+  <!-- STEP 4: look -->
+  <section class="step" data-step="4">
+   <div class="q-head">
+    <h2>ظاهر ویجت چطور باشد؟</h2>
+    <p class="lead">قالب، شفافیت شیشه و واحد دما را انتخاب کنید.</p>
+   </div>
+   <div class="preset-grid" id="presetGrid">
+    <button class="preset-card" data-preset="compact"><div class="preset-shape"><span class="ps-compact"></span></div><b>جمع‌وجور</b><small>باریک و کوتاه</small></button>
+    <button class="preset-card" data-preset="standard"><div class="preset-shape"><span class="ps-standard"></span></div><b>کلاسیک</b><small>چیدمان اصلی</small></button>
+    <button class="preset-card" data-preset="wide"><div class="preset-shape"><span class="ps-wide"></span><span class="ps-wide"></span></div><b>عریض</b><small>دو‌ستونه</small></button>
+    <button class="preset-card" data-preset="strip"><div class="preset-shape"><span class="ps-strip"></span></div><b>نوار مینیمال</b><small>تک‌ردیفه</small></button>
+   </div>
+   <div class="sec">
+    <div class="field-row">
+     <div class="lbl">شفافیت شیشه</div>
+     <div class="range-ctrl"><span class="badge-val" id="glassOpacityVal"></span><input type="range" id="glassOpacity" min="0" max="88"></div>
+    </div>
+    <div class="field-row">
+     <div class="lbl">واحد دما</div>
+     <div class="seg" id="tempUnitSeg">
+      <button data-val="C">سلسیوس</button>
+      <button data-val="F">فارنهایت</button>
+     </div>
+    </div>
+   </div>
+  </section>
+
+  <!-- STEP 5: system & finish -->
+  <section class="step" data-step="5">
+   <div class="q-head">
+    <h2>آماده شروع هستید؟</h2>
+    <p class="lead">این دو گزینه را ببینید و دکمه «شروع ویجت» را بزنید.</p>
+   </div>
+   <div class="sec">
+    <div class="toggle-grid single">
+     <label class="tog-cell"><span>اجرای خودکار با ویندوز</span><span class="switch"><input type="checkbox" id="startWithWindows"><span class="slider"></span></span></label>
+     <label class="tog-cell"><span>بروزرسانی خودکار</span><span class="switch"><input type="checkbox" id="autoUpdate"><span class="slider"></span></span></label>
+    </div>
+   </div>
+   <div class="sec summary">
+    <div class="sec-title">خلاصه انتخاب‌ها</div>
+    <div class="sum-grid">
+     <div class="sum-row"><span>اذان</span><b id="sumAzan">—</b></div>
+     <div class="sum-row"><span>شهر</span><b id="sumCity">—</b></div>
+     <div class="sum-row"><span>پخش اذان</span><b id="sumPrayers">—</b></div>
+     <div class="sum-row"><span>ساعت کاری</span><b id="sumWork">—</b></div>
+     <div class="sum-row"><span>آخر هفته</span><b id="sumWeekend">—</b></div>
+     <div class="sum-row"><span>گوگل</span><b id="sumGoogle">—</b></div>
+     <div class="sum-row"><span>قالب</span><b id="sumLayout">—</b></div>
+     <div class="sum-row"><span>اجرا با ویندوز</span><b id="sumStartup">—</b></div>
+    </div>
+   </div>
+  </section>
+ </div>
+
+ <div class="footer">
+  <button class="btn ghost" id="backBtn">قبلی</button>
+  <span class="step-count" id="stepCount"></span>
+  <button class="btn primary" id="nextBtn">بعدی</button>
+ </div>
+</div>
+<script src="./wizard.js"></script>
+</body>
+</html>

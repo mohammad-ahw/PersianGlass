@@ -9,7 +9,7 @@
  * test/settings-schema.test.js fails if the UI, the payload and this table drift apart.
  */
 
-const SCHEMA_VERSION = 18;
+const SCHEMA_VERSION = 19;
 
 /**
  * type:     'bool' | 'num' | 'enum' | 'str' | 'obj' | 'arr' | 'secret'
@@ -45,8 +45,8 @@ const SCHEMA = {
   shadowMode: { type: 'enum', values: ['soft', 'strong', 'none'], default: 'soft', uiId: 'shadowMode', consumer: 'renderer' },
 
   // ---- sections ----
-  sectionOrder: { type: 'arr', default: ['header', 'weather', 'azan', 'gmail'], uiId: 'sectionOrderList', consumer: 'renderer' },
-  sectionsEnabled: { type: 'obj', default: { header: true, weather: true, azan: true, gmail: false }, consumer: 'renderer' },
+  sectionOrder: { type: 'arr', default: ['header', 'weather', 'azan'], uiId: 'sectionOrderList', consumer: 'renderer' },
+  sectionsEnabled: { type: 'obj', default: { header: true, weather: true, azan: true }, consumer: 'renderer' },
   showGearIcon: { type: 'bool', default: true, uiId: 'showGearIcon', consumer: 'renderer' },
   showDividers: { type: 'bool', default: true, uiId: 'showDividers', consumer: 'renderer' },
   showGregorianDate: { type: 'bool', default: true, uiId: 'showGregorianDate', consumer: 'renderer' },
@@ -71,6 +71,8 @@ const SCHEMA = {
   azanOffsets: { type: 'obj', default: { sobh: 0, zuhr: 0, maghrib: 0 }, uiIds: ['offSobh', 'offZuhr', 'offMaghrib'], consumer: 'main' },
   // One colour per prayer, shared by the widget's Azan animation and the full-screen pulse.
   azanColors: { type: 'obj', default: { sobh: '#9fb8ff', zuhr: '#fff1c2', maghrib: '#ff8a4c' }, uiIds: ['azanColorSobh', 'azanColorZuhr', 'azanColorMaghrib'], consumer: 'main' },
+  // Which prayers play the Azan sequence (widget look + toast + fullscreen pulse).
+  azanPrayers: { type: 'obj', default: { sobh: true, zuhr: true, maghrib: true }, uiIds: ['playSobh', 'playZuhr', 'playMaghrib'], consumer: 'main' },
   notifyAzanEnabled: { type: 'bool', default: true, uiId: 'notifyAzanEnabled', consumer: 'main' },
   notifyBeforeAzan: { type: 'bool', default: false, uiId: 'notifyBeforeAzan', consumer: 'main' },
   azanScreenPulse: { type: 'bool', default: true, uiId: 'azanScreenPulse', consumer: 'main' },
@@ -97,8 +99,6 @@ const SCHEMA = {
   googleClientId: { type: 'str', default: '', maxLen: 200, uiId: 'googleClientId', consumer: 'main' },
   googleClientSecretEnc: { type: 'secret', default: '', uiId: 'googleClientSecret', consumer: 'main' },
   googleIcsUrlEnc: { type: 'secret', default: '', uiId: 'googleIcsUrl', consumer: 'main' },
-  gmailAddress: { type: 'str', default: '', maxLen: 200, uiId: 'gmailAddress', consumer: 'main' },
-  gmailAppPasswordEnc: { type: 'secret', default: '', uiId: 'gmailAppPassword', consumer: 'main' },
   googleOAuthEnc: { type: 'secret', default: '', consumer: 'main' },
   googleOAuthEmail: { type: 'str', default: '', maxLen: 200, consumer: 'main' },
 
@@ -214,6 +214,13 @@ function normalizeAzanColors(src, base) {
   return { sobh: pick('sobh'), zuhr: pick('zuhr'), maghrib: pick('maghrib') };
 }
 
+/** Keeps only booleans; every prayer plays by default. */
+function normalizeAzanPrayers(src, base) {
+  const merged = { ...(base || SCHEMA.azanPrayers.default), ...(isPlainObject(src) ? src : {}) };
+  const pick = key => merged[key] !== false;
+  return { sobh: pick('sobh'), zuhr: pick('zuhr'), maghrib: pick('maghrib') };
+}
+
 /**
  * Pure legacy migration. Only files written before schema 13 are reinterpreted, and the retired
  * 'acrylic' / 'matte' / 'none' backdrop fields are dropped: the glass look is fixed now, so they
@@ -239,8 +246,13 @@ function migrateSettings(parsed, baseDefaults) {
   // default the previous schema shipped, so a width the user picks by hand is never overwritten.
   if (version < 16 && out.widgetWidth === 256) out.widgetWidth = SCHEMA.widgetWidth.default;
   if (version < 17 && out.widgetWidth === 320) out.widgetWidth = SCHEMA.widgetWidth.default;
+  // Schema 19 retired the Gmail unread section and its IMAP credentials.
+  out.sectionOrder = (Array.isArray(out.sectionOrder) ? out.sectionOrder : []).filter(key => key !== 'gmail');
+  delete out.gmailAddress;
+  delete out.gmailAppPasswordEnc;
   if (!validSectionOrder(out.sectionOrder)) out.sectionOrder = DEFAULT_SECTION_ORDER.slice();
   out.sectionsEnabled = { ...defaultsObj.sectionsEnabled, ...(isPlainObject(src.sectionsEnabled) ? src.sectionsEnabled : {}) };
+  delete out.sectionsEnabled.gmail;
   // Retired todo / Microsoft integration: its section, path and credentials are not written back.
   delete out.sectionsEnabled.todos;
   delete out.oneDriveLocalPath;
@@ -261,6 +273,7 @@ function migrateSettings(parsed, baseDefaults) {
     defaultsObj.azanOffsets
   );
   out.azanColors = normalizeAzanColors(src.azanColors, defaultsObj.azanColors);
+  out.azanPrayers = normalizeAzanPrayers(src.azanPrayers, defaultsObj.azanPrayers);
   if (typeof out.adaptiveContrast !== 'boolean') out.adaptiveContrast = SCHEMA.adaptiveContrast.default;
   // Schema 15 dropped the manual tone switcher: the card colour is always derived from the
   // wallpaper under it plus the Windows accent, so a stored choice is removed instead of being
@@ -274,7 +287,6 @@ function migrateSettings(parsed, baseDefaults) {
 const SECRET_PLAIN_KEYS = {
   googleClientSecret: 'googleClientSecretEnc',
   googleIcsUrl: 'googleIcsUrlEnc',
-  gmailAppPassword: 'gmailAppPasswordEnc',
 };
 
 /**
@@ -320,6 +332,10 @@ function sanitizePatch(raw, current) {
       out.azanColors = normalizeAzanColors(value, current?.azanColors);
       continue;
     }
+    if (key === 'azanPrayers') {
+      out.azanPrayers = normalizeAzanPrayers(value, current?.azanPrayers);
+      continue;
+    }
     const coerced = coerce(key, value);
     if (coerced !== undefined) out[key] = coerced;
   }
@@ -356,6 +372,7 @@ const api = {
   payloadFor,
   normalizeAzanOffsets,
   normalizeAzanColors,
+  normalizeAzanPrayers,
   validSectionOrder,
   controls,
   uiControlIds,

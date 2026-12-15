@@ -127,8 +127,8 @@ body.has-pad .w.no-shadow{box-shadow:none}
 .w.layout-wide .w-sec.has-sep,.w.layout-strip .w-sec.has-sep{border-top:none;margin-top:0;padding-top:0}
 .w.layout-wide #sec-header,.w.layout-strip #sec-header{align-self:start}
 .w.layout-wide #sec-weather,.w.layout-strip #sec-weather{align-self:start;border-right:1px solid var(--line);padding-right:12px}
-.w.layout-wide #sec-azan,.w.layout-wide #sec-gmail,
-.w.layout-strip #sec-azan,.w.layout-strip #sec-gmail{
+.w.layout-wide #sec-azan,
+.w.layout-strip #sec-azan{
  grid-column:1 / -1;border-top:1px solid var(--line);padding-top:calc(var(--pad) * .6)
 }
 .w.layout-wide .sub{flex-wrap:wrap;gap:2px 8px}
@@ -269,9 +269,6 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 .az.on.cal small{color:#a9bdd9}
 .az.near .ai{color:var(--az);filter:drop-shadow(0 0 6px var(--az));animation:pulse 1.8s ease-in-out infinite}
 .az.near b{color:var(--az);text-shadow:0 0 10px rgba(255,210,130,.35)}
-.g-mail{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:calc(10.5px * var(--fs));color:var(--mute)}
-.g-mail b{color:var(--gold);font-weight:400}
-.gmail-sub{color:var(--faint);max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .azl.on{animation:breathe 3.2s ease-in-out infinite}
 
 /* ===== SCENE & WEATHER / SKY LAYERS (synced with widget-reference.html) ===== */

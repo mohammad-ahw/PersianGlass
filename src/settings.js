@@ -9,7 +9,6 @@ const SECTION_LABELS = {
   header: 'هدر و تقویم شمسی',
   weather: 'آب‌وهوا و پیش‌بینی',
   azan: 'اوقات شرعی و اذان',
-  gmail: 'جیمیل خوانده‌نشده',
 };
 
 let curSettings = {};
@@ -134,7 +133,6 @@ const SIZE_PRESETS = {
     layoutMode: 'wide', widgetWidth: 440, paddingPx: 15, fontScale: 100, tempBoxStyle: 'glass',
     showTempBox: true, showDividers: true, showGregorianDate: true, showAqi: true, showHourlyForecast: true,
     showDailyForecast: true, showAzanClock: true, showWorkCounter: true,
-    sectionsEnabled: { header: true, weather: true, azan: true, gmail: true },
   },
   strip: {
     layoutMode: 'strip', widgetWidth: 390, paddingPx: 10, fontScale: 94, tempBoxStyle: 'subtle',
@@ -157,24 +155,12 @@ function syncPresetHighlight() {
   });
 }
 
-function hasGmailSource(s) {
-  return Boolean(s.googleOAuthEmail || s.secretFlags?.googleIcsUrl || s.secretFlags?.gmailAppPassword);
-}
-
 $('presetGrid').onclick = async e => {
   const card = e.target.closest('.preset-card[data-preset]');
   if (!card) return;
   const preset = SIZE_PRESETS[card.dataset.preset];
   if (!preset) return;
-  const patch = { ...preset };
-  if (preset.sectionsEnabled) {
-    // The wide preset may only switch on sections whose source is actually connected.
-    patch.sectionsEnabled = {
-      ...preset.sectionsEnabled,
-      gmail: preset.sectionsEnabled.gmail === true && hasGmailSource(curSettings),
-    };
-  }
-  await savePatch(patch);
+  await savePatch({ ...preset });
   await loadAll();
 };
 
@@ -236,7 +222,7 @@ async function populateSystemFonts() {
 
 function drawSectionOrder() {
   const list = $('sectionOrderList');
-  const order = curSettings.sectionOrder || ['header', 'weather', 'azan', 'gmail'];
+  const order = curSettings.sectionOrder || ['header', 'weather', 'azan'];
   const enabled = curSettings.sectionsEnabled || {};
   list.textContent = '';
   order.forEach((key, idx) => {
@@ -382,15 +368,6 @@ async function loadAll() {
   $('curCityLabel').textContent = curSettings.cityName;
   $('refreshMinutes').value = String(curSettings.refreshMinutes || 5);
   $('azanMethod').value = curSettings.azanMethod || 'tehran';
-$('refreshWeatherBtn')?.addEventListener('click', async () => {
-  const btn = $('refreshWeatherBtn');
-  const before = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '...';
-  try { await window.settingsApi.refreshWeatherNow(); } catch {}
-  btn.textContent = before;
-  btn.disabled = false;
-});
   const offs = curSettings.azanOffsets || {};
   $('offSobh').value = offs.sobh ?? curSettings.offsetSobh ?? 0;
   $('offZuhr').value = offs.zuhr ?? curSettings.offsetZuhr ?? 0;
@@ -399,16 +376,21 @@ $('refreshWeatherBtn')?.addEventListener('click', async () => {
   $('azanColorSobh').value = azc.sobh || '#9fb8ff';
   $('azanColorZuhr').value = azc.zuhr || '#fff1c2';
   $('azanColorMaghrib').value = azc.maghrib || '#ff8a4c';
+  const azp = curSettings.azanPrayers || {};
+  $('playSobh').checked = azp.sobh !== false;
+  $('playZuhr').checked = azp.zuhr !== false;
+  $('playMaghrib').checked = azp.maghrib !== false;
   $('workStartTime').value = minToTime(curSettings.workStart);
   $('weekendMode').value = curSettings.weekendMode || 'thufri';
   $('idleMs').value = String(curSettings.idleMs ?? 45000);
 
   $('googleClientId').value = curSettings.googleClientId || '';
-  $('gmailAddress').value = curSettings.gmailAddress || '';
   // Secrets are write-only: the main process only reports whether one is stored.
   applySecretFlags(curSettings.secretFlags);
-  const gOk = Boolean(curSettings.googleOAuthEmail);
-  $('oauthStatus').textContent = gOk ? curSettings.googleOAuthEmail : 'متصل نیست';
+  const gOk = Boolean(curSettings.googleOAuthEmail) && !curSettings.googleAuthExpired;
+  $('oauthStatus').textContent = curSettings.googleAuthExpired
+    ? 'اتصال منقضی شده؛ دوباره وصل کنید'
+    : (gOk ? curSettings.googleOAuthEmail : 'متصل نیست');
   $('oauthStatus').classList.toggle('ok', gOk);
 
 
@@ -426,6 +408,16 @@ $('refreshWeatherBtn')?.addEventListener('click', async () => {
 });
 ['refreshMinutes', 'idleMs'].forEach(id => {
   $(id).onchange = e => savePatch({ [id]: +e.target.value });
+});
+
+$('refreshWeatherBtn')?.addEventListener('click', async () => {
+  const btn = $('refreshWeatherBtn');
+  const before = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '...';
+  try { await window.settingsApi.refreshWeatherNow(); } catch {}
+  btn.textContent = before;
+  btn.disabled = false;
 });
 ['glassSheen', 'adaptiveContrast', 'showAqi', 'showGregorianDate', 'showHourlyForecast', 'showDailyForecast',
  'showAzanClock', 'showDividers', 'showGearIcon', 'showWorkCounter', 'notifyAzanEnabled',
@@ -464,6 +456,12 @@ $('workAutoStart').onchange = async e => {
   syncWorkStartInput();
   refreshWorkSessionInfo();
 };
+['playSobh', 'playZuhr', 'playMaghrib'].forEach((id, idx) => {
+  const key = ['sobh', 'zuhr', 'maghrib'][idx];
+  $(id).onchange = async e => {
+    curSettings = await savePatch({ azanPrayers: { [key]: e.target.checked } });
+  };
+});
 ['offSobh', 'offZuhr', 'offMaghrib'].forEach((id, idx) => {
   const key = ['sobh', 'zuhr', 'maghrib'][idx];
   $(id).onchange = e => savePatch({
@@ -538,7 +536,7 @@ $('oauthConnectBtn').onclick = async () => {
   if (!cid) {
     $('googleDrawer').open = true;
     $('googleClientId').focus();
-    $('googleSyncMsg').textContent = 'ابتدا Client ID رایگان خود را از Google Cloud بسازید یا از لینک ICS / App Password پایین استفاده کنید.';
+    $('googleSyncMsg').textContent = 'ابتدا Client ID رایگان خود را از Google Cloud بسازید یا از لینک ICS پایین استفاده کنید.';
     return;
   }
   $('googleSyncMsg').textContent = 'در حال باز کردن مرورگر...';
@@ -560,7 +558,6 @@ function applySecretFlags(flags) {
   const pairs = [
     ['googleClientSecret', f.googleClientSecret, 'Google Client Secret (در ساخت Desktop App گوگل نمایش داده می‌شود)...'],
     ['googleIcsUrl', f.googleIcsUrl, 'روش فوری تقویم بدون API: لینک محرمانه (.ics)...'],
-    ['gmailAppPassword', f.gmailAppPassword, 'App Password 16 رقمی'],
   ];
   for (const [id, stored, emptyHint] of pairs) {
     const el = $(id);
@@ -586,15 +583,12 @@ document.querySelectorAll('.secret-edit').forEach(btn => {
 $('saveGoogleBtn').onclick = async () => {
   const patch = {
     googleClientId: $('googleClientId').value.trim(),
-    gmailAddress: $('gmailAddress').value.trim(),
   };
   // Blank secret fields mean "keep the stored value"; only typed values are sent.
   const secret = $('googleClientSecret').value.trim();
   const ics = $('googleIcsUrl').value.trim();
-  const appPass = $('gmailAppPassword').value;
   if (secret) patch.googleClientSecret = secret;
   if (ics) patch.googleIcsUrl = ics;
-  if (appPass) patch.gmailAppPassword = appPass;
   curSettings = await savePatch(patch);
   applySecretFlags(curSettings.secretFlags);
   const res = await window.settingsApi.testGoogleSync();
@@ -606,10 +600,22 @@ $('testGoogleBtn').onclick = async () => {
 };
 
 // System
-$('exportBtn').onclick = () => window.settingsApi.exportSettings();
+$('exportBtn').onclick = async () => {
+  const r = await window.settingsApi.exportSettings();
+  if ($('updateStatusMsg') && r && !r.ok && r.error) $('updateStatusMsg').textContent = 'پشتیبان ذخیره نشد: ' + r.error;
+};
 $('importBtn').onclick = async () => {
-  const r = await window.settingsApi.importSettings();
-  if (r?.ok) await loadAll();
+  try {
+    const r = await window.settingsApi.importSettings();
+    if (r?.ok) {
+      await loadAll();
+      if ($('updateStatusMsg')) $('updateStatusMsg').textContent = 'تنظیمات با موفقیت بازیابی شد.';
+    } else if ($('updateStatusMsg') && r?.error) {
+      $('updateStatusMsg').textContent = 'بازیابی انجام نشد: ' + r.error;
+    }
+  } catch (err) {
+    if ($('updateStatusMsg')) $('updateStatusMsg').textContent = 'بازیابی انجام نشد: ' + ((err && err.message) || err);
+  }
 };
 $('resetPosBtn').onclick = () => window.settingsApi.resetPosition();
 $('openDirBtn').onclick = () => window.settingsApi.openDataDir();

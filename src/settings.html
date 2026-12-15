@@ -238,6 +238,9 @@
       <label class="toggle-cell"><span>نوتیفیکیشن وقت اذان</span><span class="switch"><input type="checkbox" id="notifyAzanEnabled"><span class="slider"></span></span></label>
       <label class="toggle-cell"><span>یادآور ۱۰ دقیقه قبل</span><span class="switch"><input type="checkbox" id="notifyBeforeAzan"><span class="slider"></span></span></label>
       <label class="toggle-cell"><span>پالس تمام‌صفحه اذان</span><span class="switch"><input type="checkbox" id="azanScreenPulse"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>پخش اذان صبح</span><span class="switch"><input type="checkbox" id="playSobh"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>پخش اذان ظهر</span><span class="switch"><input type="checkbox" id="playZuhr"><span class="slider"></span></span></label>
+      <label class="toggle-cell"><span>پخش اذان مغرب</span><span class="switch"><input type="checkbox" id="playMaghrib"><span class="slider"></span></span></label>
      </div>
      <div class="hint-faint">پالس ۳٫۶ ثانیه‌ای روی پنجره‌ها و حالت borderless نمایش داده می‌شود (در تمام‌صفحه‌ی انحصاری D3D ممکن است مخفی بماند).</div>
     </div>
@@ -267,7 +270,7 @@
    <section class="tab" id="tab-sync">
     <div class="sec">
      <div class="sec-title">
-      <span>حساب گوگل (Gmail + Calendar + Tasks)</span>
+      <span>حساب گوگل (Calendar + Tasks)</span>
       <span class="pill-status" id="oauthStatus">متصل نیست</span>
      </div>
      <div class="row">
@@ -279,9 +282,9 @@
       <span class="status" id="googleSyncMsg"></span>
      </div>
      <details class="drawer" id="googleDrawer">
-      <summary>کلید رایگان Google OAuth یا روش فوری بدون کلید (ICS / App Password)</summary>
+      <summary>کلید رایگان Google OAuth یا روش فوری بدون کلید (ICS)</summary>
       <div class="drawer-body">
-       <small class="hint-faint">۱. رایگان در Google Cloud نوع Desktop App بسازید و Client ID و Secret را وارد کنید، یا بدون نیاز به API از لینک ICS / App Password استفاده کنید:</small>
+       <small class="hint-faint">۱. رایگان در Google Cloud نوع Desktop App بسازید و Client ID و Secret را وارد کنید، یا بدون نیاز به API از لینک ICS استفاده کنید:</small>
        <div class="fx-gap6">
         <input type="text" id="googleClientId" placeholder="Google OAuth Client ID (Desktop App)...">
         <button class="btn" id="googleCloudBtn">ساخت کلید رایگان</button>
@@ -295,11 +298,6 @@
         <button type="button" class="btn secret-edit" data-target="googleIcsUrl">تغییر</button>
        </div>
        <div class="fx-gap6">
-        <input type="text" id="gmailAddress" placeholder="Gmail IMAP Address...">
-        <div class="secret-row">
-         <input type="password" id="gmailAppPassword" placeholder="App Password 16 رقمی">
-         <button type="button" class="btn secret-edit" data-target="gmailAppPassword">تغییر</button>
-        </div>
         <button class="btn" id="saveGoogleBtn">ذخیره</button>
        </div>
       </div>

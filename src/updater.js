@@ -63,9 +63,12 @@ function compareSemver(a, b) {
 function pickReleaseAsset(release, { isPackaged = false } = {}) {
   const assets = Array.isArray(release?.assets) ? release.assets : [];
   if (isPackaged) {
+    // A release can carry both the NSIS Setup and the portable exe. The self-updater only swaps
+    // the portable launcher in place, so an installer file must never be picked here.
     const exeAsset = assets.find(a =>
       typeof a?.browser_download_url === 'string' &&
-      /\.exe$/i.test(a.name || a.browser_download_url)
+      /\.exe$/i.test(a.name || a.browser_download_url) &&
+      !/setup|installer/i.test(a.name || a.browser_download_url)
     );
     if (exeAsset) {
       return { url: exeAsset.browser_download_url, kind: 'exe', name: exeAsset.name };
